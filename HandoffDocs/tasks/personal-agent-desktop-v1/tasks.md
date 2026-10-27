@@ -23,6 +23,7 @@
 - 上述工作项状态只反映实际完成情况；未验证的能力不因计划存在而视为可用。
 - Windows 开发机环境（2026-10-27 实测）：Windows 10 x64、Node 24.19.0、npm 11.17.0；Codex CLI 0.164.0 于本轮安装并已完成 ChatGPT 登录。
 - W-02 验证记录（实测协议方法面、沙箱枚举、模型列表行为）见 [verify-w02-windows.md](verify-w02-windows.md)，为 W-07 实现依据。
+- 2026-10-27：Codex 后端已切至 DeepSeek（wire_api=responses 实测可用；0.164.0 已移除 wire_api=chat），OpenAI 订阅不再需要；主对话与执行端统一 DeepSeek。
 - 模型 API 服务商与密钥尚未确定（DeepSeek 已列为首批候选入口，设置面板已内置预设 UI）；AC-09 相关验证待配置后进行，不阻塞 W-03。
 - iOS App、外网访问、APNs、多电脑协同不在这批工作项中。
 - Codex 接入验证遇到接口或平台兼容问题时，应据实收窄方案或更新规划，不能写成已验证可用。
