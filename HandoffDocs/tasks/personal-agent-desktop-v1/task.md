@@ -31,5 +31,5 @@
 - Current focus: 双端首版实施中（Windows 先行）。本轮完成：文档修订为双端范围、Electron + TypeScript 骨架（应用可启动，聊天界面与模型设置就绪）、W-02 真实验证通过（app-server 六步，见 verify-w02-windows.md）、DeepSeek / OpenAI 模型服务预设入口。下一步为 W-03（持久记录 SQLite 化）与 W-04（配置 API key 后真实验证流式与工具调用）。
 - Confirmed scope: 双端首版（macOS + Windows，一套代码各自单机）；云端 API 优先（DeepSeek 为首批候选入口）；预留本地模型接口；iOS 后续接入；Windows 先行开发验收，Mac 端阶段性复验；一个主对话协调本机工具与 Codex 任务。
 - Open decisions: 第一家 API 服务商及预算（DeepSeek 候选）、首批工具及目录范围、已有 Codex 聊天接续范围、应用退出行为、Mac 端复验时间点。
-- Blockers: 模型 API 尚无服务商与密钥，AC-09 流式真实验证待配置；其余无阻塞。
+- Blockers: 无。2026-10-27 已配置 DeepSeek（deepseek-chat）并真实验证流式往返（scripts/verify-model.ts）；W-04 剩余工具调用往返待验证（AC-09）。
 - Local state: Windows 开发机（Windows 10 x64，Node 24.19.0、npm 11.17.0，registry 走 npmmirror 镜像、npm allow-scripts 已批准 electron/esbuild postinstall）；Codex CLI 0.164.0 已安装并 ChatGPT 登录；代码骨架位于仓库根目录（Electron + TypeScript，npm run dev 可启动，npm run verify:codex 为 W-02 回归入口）。
