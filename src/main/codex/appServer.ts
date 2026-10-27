@@ -26,13 +26,13 @@ export class CodexAppServer extends EventEmitter {
   }
 
   /** 启动 codex app-server 子进程。Windows 下 codex 为 npm 全局 cmd 壳，需要 shell 解析。 */
-  start(cwd?: string): void {
+  start(cwd?: string, extraEnv?: Record<string, string>): void {
     if (this.running) return
     this.proc = spawn('codex', ['app-server'], {
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: process.platform === 'win32',
-      env: { ...process.env }
+      env: { ...process.env, ...extraEnv }
     })
     this.proc.stdout!.setEncoding('utf-8')
     this.proc.stdout!.on('data', (chunk: string) => this.handleChunk(chunk))

@@ -1,58 +1,117 @@
-// 个人 Agent（最小编排）。
-// 当前职责：接续主对话 -> 调用模型流式回复 -> 持久化。
-// TODO(W-06/W-07)：讨论/执行约束判定、本机工具调用、Codex 任务委派与卡片事件。
-import { streamChat, isConfigured, type ChatMessage, type ModelConfig } from '../models/openaiCompat'
-import type { JsonStore } from '../store/jsonStore'
+// 个人 Agent v2（W-04/W-06/W-07）：
+// - 默认讨论；「先讨论/只读」约束本回合禁止委派；明确「帮我做/执行/委派」才创建 Codex 任务
+// - 只读工具（list_dir/read_file）随时可用，工具与任务结果不构成新授权
+import {
+  streamChat,
+  isConfigured,
+  toWireToolCalls,
+  type ChatMessage,
+  type ModelConfig,
+  type ToolCall
+} from '../models/openaiCompat'
+import { TOOL_DEFS, executeTool } from '../tools'
+import type { LotStore, Task } from '../store/store'
 
 const SYSTEM_PROMPT =
-  '你是 Lot，用户的个人 Agent，运行在用户的 Mac 或 Windows 电脑上。' +
-  '当前为最小闭环版本：先讨论、直接回答；涉及执行的任务（工具调用、Codex 委派）将在后续版本接入。' +
-  '回答保持简洁、如实，不确定就说不确定。'
+  '你是 Lot，用户的个人 Agent，运行在用户的 Windows 电脑上（后续同一套代码跑 Mac）。' +
+  '规则：默认先讨论、直接回答；你可以调用只读工具（列目录/读文件）了解情况；' +
+  '涉及写文件、运行命令、编码任务时不要自己动手，告诉用户可以说「帮我做：…」交给 Codex 执行。' +
+  '回答简洁、如实，不确定就说不确定。'
 
-export interface AgentCallbacks {
-  onDelta: (text: string) => void
-}
+const DELEGATE_RE = /(帮我做|请执行|执行以下|执行任务|委派|交给\s?codex|去完成|跑一下这个任务)/i
+const DISCUSS_RE = /(先讨论|只讨论|先别做|只读)/i
+const MAX_TOOL_ROUNDS = 4
+
+export type AgentEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'tool_start'; name: string; args: string }
+  | { type: 'tool_result'; name: string; ok: boolean; output: string }
+  | { type: 'task_card'; task: Task }
 
 export class Agent {
-  constructor(readonly store: JsonStore) {}
+  constructor(private store: LotStore) {}
 
   getModelConfig(): ModelConfig | null {
-    const settings = this.store.loadSettings()
-    const model = settings.model
-    if (!model || !model.baseUrl || !model.model || !model.apiKey) return null
-    return { baseUrl: model.baseUrl, model: model.model, apiKey: model.apiKey }
+    const m = this.store.getSettings().model
+    if (!m?.baseUrl || !m.model || !m.apiKey) return null
+    return { baseUrl: m.baseUrl, model: m.model, apiKey: m.apiKey }
   }
 
-  /** 处理一轮用户消息；流式回调 delta，返回完整回复文本。错误原样抛出。 */
-  async chat(userText: string, cb: AgentCallbacks): Promise<string> {
-    const conversation = this.store.loadConversation('default')
-    const messages: ChatMessage[] = [
-      { role: 'system', content: SYSTEM_PROMPT },
-      ...conversation.messages,
-      { role: 'user', content: userText }
-    ]
+  /** 处理一轮用户消息。委派意图时创建 Codex 任务（taskCard 回调）并立即回复；否则走模型+工具循环。 */
+  async chat(
+    userText: string,
+    emit: (e: AgentEvent) => void,
+    delegate: (instruction: string, cwd: string) => Task
+  ): Promise<void> {
+    this.store.addMessage('default', 'user', userText)
+
     const cfg = this.getModelConfig()
     if (!isConfigured(cfg)) {
-      const notice =
-        '尚未配置模型服务。打开右上角「设置」，填写 OpenAI 兼容 API 的 baseUrl、模型名与 API Key 后重试。'
-      cb.onDelta(notice)
-      conversation.messages.push({ role: 'user', content: userText })
-      conversation.messages.push({ role: 'assistant', content: notice })
-      this.store.saveConversation(conversation)
-      return notice
+      const notice = '尚未配置模型服务：右上角「设置」里选择 DeepSeek 并填入 API Key。'
+      this.store.addMessage('default', 'assistant', notice)
+      emit({ type: 'delta', text: notice })
+      return
     }
-    let full = ''
-    for await (const delta of streamChat(cfg!, messages)) {
-      full += delta
-      cb.onDelta(delta)
+
+    // 委派判定（W-07 入口）：明确执行意图且未被「先讨论」约束
+    if (DELEGATE_RE.test(userText) && !DISCUSS_RE.test(userText)) {
+      const cwd = this.extractCwd(userText) ?? this.store.getSettings().codex?.cwd ?? process.cwd()
+      const task = delegate(userText, cwd)
+      this.store.addMessage('default', 'assistant', task.id, { kind: 'task-card', task_id: task.id })
+      emit({ type: 'task_card', task })
+      const text = `已委派 Codex（${task.cwd}）：${task.instruction.slice(0, 120)}…\n任务卡片见上，进度与结果会实时更新；可继续聊其他事。`
+      this.store.addMessage('default', 'assistant', text)
+      emit({ type: 'delta', text })
+      return
     }
-    conversation.messages.push({ role: 'user', content: userText })
-    conversation.messages.push({ role: 'assistant', content: full })
-    this.store.saveConversation(conversation)
-    return full
+
+    // 模型 + 工具循环
+    const history = this.listChatMessages()
+    const messages: ChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }, ...history]
+    let finalText = ''
+    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      let roundText = ''
+      let toolCalls: ToolCall[] = []
+      for await (const ev of streamChat(cfg!, messages, TOOL_DEFS)) {
+        if (ev.type === 'delta') {
+          roundText += ev.text
+          emit({ type: 'delta', text: ev.text })
+        } else {
+          toolCalls = ev.calls
+        }
+      }
+      if (toolCalls.length === 0) {
+        finalText = roundText
+        break
+      }
+      messages.push({ role: 'assistant', content: roundText, tool_calls: toWireToolCalls(toolCalls) })
+      for (const call of toolCalls) {
+        emit({ type: 'tool_start', name: call.name, args: call.arguments })
+        const result = executeTool(call.name, call.arguments)
+        emit({ type: 'tool_result', name: call.name, ok: result.ok, output: result.output })
+        this.store.addMessage('default', 'tool', result.output.slice(0, 8000), { tool_name: call.name })
+        messages.push({ role: 'tool', content: result.output.slice(0, 16000), tool_call_id: call.id, name: call.name })
+      }
+    }
+    if (!finalText) finalText = '（工具调用达到轮次上限，未产出最终回复）'
+    this.store.addMessage('default', 'assistant', finalText)
   }
 
-  getHistory(): ChatMessage[] {
-    return this.store.loadConversation('default').messages
+  getHistory() {
+    return this.store.listMessages('default')
+  }
+
+  private listChatMessages(): ChatMessage[] {
+    // 工具轮中间消息不重放，只重放 user/assistant 文本，控制上下文体积
+    return this.store
+      .listMessages('default')
+      .filter((m) => m.kind === 'text' && (m.role === 'user' || m.role === 'assistant'))
+      .slice(-40)
+      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
+  }
+
+  private extractCwd(text: string): string | null {
+    const m = text.match(/在\s+([A-Za-z]:\\[^\s，。；,;]+|~[/\\][^\s，。；,;]+)/)
+    return m ? m[1] : null
   }
 }

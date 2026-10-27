@@ -1,15 +1,40 @@
 import { useEffect, useRef, useState } from 'react'
 
+interface Task {
+  id: string
+  title: string
+  instruction: string
+  cwd: string
+  status: string
+  progress?: string
+  summary?: string
+  error?: string
+  updated_at: string
+}
+
+interface Msg {
+  role: 'user' | 'assistant'
+  content: string
+  kind: 'text' | 'task-card'
+  task_id?: string
+  done?: boolean
+}
+
 interface LotApi {
-  getHistory: () => Promise<{ role: string; content: string }[]>
+  getHistory: () => Promise<Msg[]>
   sendChat: (text: string) => void
   onDelta: (cb: (delta: string) => void) => () => void
+  onTool: (cb: (ev: { phase: string; name: string; args?: string; output?: string; ok?: boolean }) => void) => () => void
   onDone: (cb: () => void) => () => void
   onError: (cb: (msg: string) => void) => () => void
-  getSettings: () => Promise<{ model: { baseUrl: string; model: string; apiKey?: string } | null }>
-  saveSettings: (settings: { model: { baseUrl: string; model: string; apiKey?: string } | null }) => Promise<boolean>
+  getSettings: () => Promise<{ model: { baseUrl: string; model: string; apiKey?: string } | null; codex?: { cwd?: string } }>
+  saveSettings: (settings: unknown) => Promise<boolean>
   isModelConfigured: () => Promise<boolean>
   probeCodex: () => Promise<{ ok: boolean; detail: string }>
+  listTasks: () => Promise<Task[]>
+  onTaskUpdate: (cb: (task: Task) => void) => () => void
+  appendTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
+  stopTask: (taskId: string) => Promise<{ ok: boolean; detail?: string }>
 }
 
 declare global {
@@ -18,52 +43,69 @@ declare global {
   }
 }
 
-interface Msg {
-  role: 'user' | 'assistant'
-  content: string
-  done?: boolean
+const STATUS_LABEL: Record<string, string> = {
+  queued: '等待执行',
+  running: '执行中',
+  needs_input: '需要回答',
+  completed: '完成',
+  failed: '失败',
+  stopped: '已停止',
+  pending_check: '待核对'
 }
 
 export default function App() {
   const [messages, setMessages] = useState<Msg[]>([])
+  const [tasks, setTasks] = useState<Record<string, Task>>({})
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
+  const [toolLine, setToolLine] = useState('')
   const [showSettings, setShowSettings] = useState(false)
   const [modelReady, setModelReady] = useState(false)
-  const [codexStatus, setCodexStatus] = useState<string>('')
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     void window.lot.getHistory().then((history) => {
-      setMessages(
-        history
-          .filter((m): m is { role: 'user' | 'assistant'; content: string } => m.role === 'user' || m.role === 'assistant')
-          .map((m) => ({ role: m.role, content: m.content }))
-      )
+      setMessages(history.filter((m) => m.role === 'user' || m.role === 'assistant'))
+    })
+    void window.lot.listTasks().then((list) => {
+      const map: Record<string, Task> = {}
+      for (const t of list) map[t.id] = t
+      setTasks(map)
     })
     void window.lot.isModelConfigured().then(setModelReady)
   }, [])
 
   useEffect(() => {
     const offDelta = window.lot.onDelta((delta) => {
+      setToolLine('')
       setMessages((prev) => {
         const next = [...prev]
         const last = next[next.length - 1]
-        if (last && last.role === 'assistant' && !last.done) {
+        if (last && last.role === 'assistant' && last.kind === 'text' && !last.done) {
           next[next.length - 1] = { ...last, content: last.content + delta }
         } else {
-          next.push({ role: 'assistant', content: delta, done: false } as Msg)
+          next.push({ role: 'assistant', content: delta, kind: 'text', done: false } as Msg & { done: boolean })
         }
         return next
       })
     })
-    const offDone = window.lot.onDone(() => setStreaming(false))
+    const offTool = window.lot.onTool((ev) => {
+      if (ev.phase === 'start') setToolLine(`🔧 ${ev.name} ${ev.args ?? ''}`.slice(0, 160))
+      else setToolLine('')
+    })
+    const offTask = window.lot.onTaskUpdate((t) => setTasks((prev) => ({ ...prev, [t.id]: t })))
+    const offDone = window.lot.onDone(() => {
+      setStreaming(false)
+      setToolLine('')
+    })
     const offError = window.lot.onError((msg) => {
-      setMessages((prev) => [...prev, { role: 'assistant', content: `[错误] ${msg}` }])
+      setMessages((prev) => [...prev, { role: 'assistant', content: `[错误] ${msg}`, kind: 'text' }])
       setStreaming(false)
     })
     return () => {
       offDelta()
+      offTool()
+      offTask()
       offDone()
       offError()
     }
@@ -71,27 +113,25 @@ export default function App() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+  }, [messages, toolLine])
 
   const send = (): void => {
     const text = input.trim()
     if (!text || streaming) return
     setInput('')
     setStreaming(true)
-    setMessages((prev) => [...prev, { role: 'user', content: text }, { role: 'assistant', content: '', done: false } as Msg])
+    setMessages((prev) => [
+      ...prev,
+      { role: 'user', content: text, kind: 'text' },
+      { role: 'assistant', content: '', kind: 'text', done: false } as Msg & { done: boolean }
+    ])
     window.lot.sendChat(text)
-  }
-
-  const probeCodex = async (): Promise<void> => {
-    setCodexStatus('验证中…')
-    const result = await window.lot.probeCodex()
-    setCodexStatus(result.ok ? `app-server 握手成功：${result.detail.slice(0, 120)}` : `失败：${result.detail}`)
   }
 
   return (
     <div className="app">
       <header className="header">
-        <div className="title">Lot <span className="sub">双端首版 · 最小闭环</span></div>
+        <div className="title">Lot <span className="sub">双端首版 · DeepSeek + Codex</span></div>
         <div className="actions">
           <span className={`dot ${modelReady ? 'ok' : 'warn'}`} />
           <span className="status-text">{modelReady ? '模型已配置' : '模型未配置'}</span>
@@ -103,27 +143,27 @@ export default function App() {
 
       <main className="messages">
         {messages.length === 0 && (
-          <div className="empty">开始对话。当前版本先讨论、直接回答；工具调用与 Codex 委派在后续工作项接入。</div>
-        )}
-        {messages.map((m, i) => (
-          <div key={i} className={`msg ${m.role}`}>
-            <div className="bubble">{m.content || (streaming && i === messages.length - 1 ? '…' : '')}</div>
+          <div className="empty">
+            开始对话。默认先讨论；说「帮我做：…」可把任务委派给 Codex（显示为任务卡片）。
           </div>
-        ))}
+        )}
+        {messages.map((m, i) =>
+          m.kind === 'task-card' && m.task_id ? (
+            <TaskCard key={i} task={tasks[m.task_id]} />
+          ) : (
+            <div key={i} className={`msg ${m.role}`}>
+              <div className="bubble">{m.content || (streaming && i === messages.length - 1 ? '…' : '')}</div>
+            </div>
+          )
+        )}
+        {toolLine && <div className="tool-line">{toolLine}</div>}
         <div ref={bottomRef} />
       </main>
-
-      <div className="codex-bar">
-        <button className="ghost" onClick={probeCodex} disabled={codexStatus === '验证中…'}>
-          验证 Codex app-server（W-02）
-        </button>
-        {codexStatus && <span className="codex-status">{codexStatus}</span>}
-      </div>
 
       <footer className="composer">
         <textarea
           value={input}
-          placeholder={streaming ? '回复中…' : '输入消息，Enter 发送，Shift+Enter 换行'}
+          placeholder={streaming ? '回复中…（Codex 执行期间可继续聊天）' : '输入消息，Enter 发送；「帮我做：…」委派 Codex'}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -137,6 +177,57 @@ export default function App() {
           发送
         </button>
       </footer>
+    </div>
+  )
+}
+
+function TaskCard({ task }: { task?: Task }) {
+  const [appendText, setAppendText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState('')
+  if (!task) return <div className="task-card">任务卡片（加载中…）</div>
+  const active = task.status === 'running' || task.status === 'queued'
+
+  const doAppend = async (): Promise<void> => {
+    if (!appendText.trim()) return
+    setBusy(true)
+    const r = await window.lot.appendTask(task.id, appendText.trim())
+    setFeedback(r.ok ? '已追加到该任务' : `追加失败：${r.detail}`)
+    if (r.ok) setAppendText('')
+    setBusy(false)
+  }
+
+  const doStop = async (): Promise<void> => {
+    setBusy(true)
+    const r = await window.lot.stopTask(task.id)
+    setFeedback(r.ok ? '已请求停止，等待执行端确认' : `停止失败：${r.detail}`)
+    setBusy(false)
+  }
+
+  return (
+    <div className={`task-card st-${task.status}`}>
+      <div className="task-head">
+        <span className={`task-status ${active ? 'running' : ''}`}>{STATUS_LABEL[task.status] ?? task.status}</span>
+        <span className="task-cwd" title={task.cwd}>{task.cwd}</span>
+      </div>
+      <div className="task-instruction">{task.instruction.slice(0, 200)}</div>
+      {active && task.progress && <div className="task-progress">{task.progress.slice(-400)}</div>}
+      {task.summary && <div className="task-summary">{task.summary.slice(0, 1200)}</div>}
+      {task.error && <div className="task-error">{task.error.slice(0, 500)}</div>}
+      <div className="task-actions">
+        <input
+          value={appendText}
+          placeholder="追加要求到该任务…"
+          onChange={(e) => setAppendText(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void doAppend()}
+          disabled={!active || busy}
+        />
+        <button className="ghost" onClick={doAppend} disabled={!active || busy || !appendText.trim()}>追加</button>
+        {active && (
+          <button className="ghost danger" onClick={doStop} disabled={busy}>停止</button>
+        )}
+      </div>
+      {feedback && <div className="task-feedback">{feedback}</div>}
     </div>
   )
 }

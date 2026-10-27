@@ -2,7 +2,7 @@
 
 在 Mac 与 Windows 上运行个人 Agent，用一个持续的主对话调用本机工具、委派 Codex 任务，并把进度和结果带回原对话。模型以云端 API 为主，预留本地模型服务接口，iOS App 后续接入。
 
-**当前状态：首版开发已启动（Windows 先行）。2026-10-27 确定双端技术栈（Electron + TypeScript）并修订全部规划为 macOS + Windows 双端范围；Electron 骨架已可运行，W-02（Windows 端 Codex app-server 真实验证）已通过，DeepSeek / OpenAI 已内置为模型服务预设入口。**
+**当前状态：Windows 端首版功能闭环完成（2026-10-27，W-01~W-09）：主对话（先讨论默认 /「帮我做」委派 Codex）、只读工具、任务卡片（追加/停止/结果）、关窗驻留 + 托盘 + 通知、重开恢复；验收见 W-09 记录。Mac 端适配复验（W-10）待执行。技术栈 Electron + TypeScript，模型与 Codex 后端统一 DeepSeek。**
 
 先阅读 [项目目标与首版方案](HandoffDocs/tasks/personal-agent-desktop-v1/brief.md)。
 

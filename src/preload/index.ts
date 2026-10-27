@@ -1,4 +1,4 @@
-// preload：渲染进程可用的受控 IPC 桥
+// preload v2：受控 IPC 桥（聊天 + 任务 + 设置）
 import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
@@ -8,6 +8,11 @@ const api = {
     const listener = (_e: unknown, delta: string) => cb(delta)
     ipcRenderer.on('chat:delta', listener)
     return () => ipcRenderer.removeListener('chat:delta', listener)
+  },
+  onTool: (cb: (ev: unknown) => void): (() => void) => {
+    const listener = (_e: unknown, ev: unknown) => cb(ev)
+    ipcRenderer.on('chat:tool', listener)
+    return () => ipcRenderer.removeListener('chat:tool', listener)
   },
   onDone: (cb: () => void): (() => void) => {
     const listener = () => cb()
@@ -22,7 +27,16 @@ const api = {
   getSettings: (): Promise<unknown> => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings: unknown): Promise<boolean> => ipcRenderer.invoke('settings:save', settings),
   isModelConfigured: (): Promise<boolean> => ipcRenderer.invoke('model:configured'),
-  probeCodex: (): Promise<{ ok: boolean; detail: string }> => ipcRenderer.invoke('codex:probe')
+  probeCodex: (): Promise<{ ok: boolean; detail: string }> => ipcRenderer.invoke('codex:probe'),
+  listTasks: (): Promise<unknown[]> => ipcRenderer.invoke('task:list'),
+  onTaskUpdate: (cb: (task: unknown) => void): (() => void) => {
+    const listener = (_e: unknown, task: unknown) => cb(task)
+    ipcRenderer.on('task:update', listener)
+    return () => ipcRenderer.removeListener('task:update', listener)
+  },
+  appendTask: (taskId: string, text: string): Promise<{ ok: boolean; detail?: string }> =>
+    ipcRenderer.invoke('task:append', taskId, text),
+  stopTask: (taskId: string): Promise<{ ok: boolean; detail?: string }> => ipcRenderer.invoke('task:stop', taskId)
 }
 
 contextBridge.exposeInMainWorld('lot', api)

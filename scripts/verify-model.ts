@@ -12,10 +12,11 @@ async function main(): Promise<void> {
 
   let full = ''
   let chunks = 0
-  for await (const d of streamChat(cfg, [{ role: 'user', content: '只回复两个字：好的' }])) {
+  for await (const ev of streamChat(cfg, [{ role: 'user', content: '只回复两个字：好的' }])) {
+    if (ev.type !== 'delta') continue
     chunks++
-    process.stdout.write(d)
-    full += d
+    process.stdout.write(ev.text)
+    full += ev.text
   }
   console.log(`\nOK 流式往返成功：${chunks} 个 delta，回复 ${full.length} 字`)
 }
