@@ -75,19 +75,22 @@ export class LotStore {
   }
 
   private load(): DbShape {
+    const now = new Date().toISOString()
+    const fresh: DbShape = {
+      conversations: [{ id: DEFAULT_CONVERSATION, title: '主对话', created_at: now, updated_at: now }],
+      messages: [],
+      tasks: [],
+      task_events: [],
+      memos: [],
+      settings: this.migrateLegacySettings(),
+      seq: { message: 1, event: 1 }
+    }
     try {
-      return JSON.parse(readFileSync(this.file(), 'utf-8'))
+      const parsed = JSON.parse(readFileSync(this.file(), 'utf-8')) as Partial<DbShape>
+      // 字段级合并：旧版本数据文件可能缺少新增字段
+      return { ...fresh, ...parsed, seq: { ...fresh.seq, ...parsed.seq } }
     } catch {
-      const now = new Date().toISOString()
-      return {
-        conversations: [{ id: DEFAULT_CONVERSATION, title: '主对话', created_at: now, updated_at: now }],
-        messages: [],
-        tasks: [],
-        task_events: [],
-        memos: [],
-        settings: this.migrateLegacySettings(),
-        seq: { message: 1, event: 1 }
-      }
+      return fresh
     }
   }
 
