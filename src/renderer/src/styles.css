@@ -100,3 +100,21 @@ button.ghost { background: #1d242c; color: #c7d1da; }
 }
 .task-actions button.danger { color: #e79b99; }
 .task-feedback { font-size: 11px; color: #7d8a96; margin-top: 6px; }
+
+.memo-panel {
+  border-bottom: 1px solid #1f262e; background: #161c23; padding: 12px 16px;
+  max-height: 320px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;
+}
+.memo-add { display: flex; gap: 8px; }
+.memo-add input {
+  flex: 1; border-radius: 6px; border: 1px solid #26303a; background: #0d1116;
+  color: #e6e9ec; padding: 7px 10px; font-size: 13px; outline: none;
+}
+.memo-add input.due { flex: 0 0 180px; color-scheme: dark; }
+.memo-empty { font-size: 12px; color: #6d7a86; }
+.memo-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.memo-row .memo-content { flex: 1; }
+.memo-row .memo-due { font-size: 11px; color: #e0a93e; }
+.memo-row.overdue .memo-content { color: #e0a93e; }
+.memo-row.done .memo-content { color: #6d7a86; text-decoration: line-through; }
+.memo-done-list { border-top: 1px dashed #26303a; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }

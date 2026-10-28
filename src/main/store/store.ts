@@ -40,11 +40,23 @@ export interface Settings {
   codex?: { cwd?: string }
 }
 
+export interface Memo {
+  id: string
+  content: string
+  due_at?: string
+  status: 'active' | 'done'
+  reminded: boolean
+  source: 'chat' | 'manual'
+  created_at: string
+  updated_at: string
+}
+
 interface DbShape {
   conversations: { id: string; title: string; created_at: string; updated_at: string }[]
   messages: Message[]
   tasks: Task[]
   task_events: { id: number; task_id: string; method: string; payload: string; created_at: string }[]
+  memos: Memo[]
   settings: Settings
   seq: { message: number; event: number }
 }
@@ -72,6 +84,7 @@ export class LotStore {
         messages: [],
         tasks: [],
         task_events: [],
+        memos: [],
         settings: this.migrateLegacySettings(),
         seq: { message: 1, event: 1 }
       }
@@ -174,5 +187,67 @@ export class LotStore {
     }
     if (n > 0) this.flush()
     return n
+  }
+
+  // ---- 备忘录（W-11） ----
+
+  addMemo(content: string, opts: { due_at?: string; source: 'chat' | 'manual' } = { source: 'manual' }): Memo {
+    const now = new Date().toISOString()
+    const m: Memo = {
+      id: randomUUID().slice(0, 8),
+      content,
+      due_at: opts.due_at,
+      status: 'active',
+      reminded: false,
+      source: opts.source,
+      created_at: now,
+      updated_at: now
+    }
+    this.db.memos.push(m)
+    this.flush()
+    return m
+  }
+
+  listMemos(status?: 'active' | 'done'): Memo[] {
+    return this.db.memos.filter((m) => !status || m.status === status)
+  }
+
+  searchMemos(query: string): Memo[] {
+    const q = query.trim().toLowerCase()
+    if (!q) return []
+    return this.db.memos.filter((m) => m.content.toLowerCase().includes(q))
+  }
+
+  completeMemo(id: string): Memo | null {
+    const m = this.db.memos.find((x) => x.id === id)
+    if (!m) return null
+    m.status = 'done'
+    m.updated_at = new Date().toISOString()
+    this.flush()
+    return m
+  }
+
+  deleteMemo(id: string): boolean {
+    const before = this.db.memos.length
+    this.db.memos = this.db.memos.filter((m) => m.id !== id)
+    if (this.db.memos.length === before) return false
+    this.flush()
+    return true
+  }
+
+  /** 到期未提醒的备忘（主进程定时检查用） */
+  dueUnreminded(): Memo[] {
+    const now = Date.now()
+    return this.db.memos.filter(
+      (m) => m.status === 'active' && !m.reminded && m.due_at && Date.parse(m.due_at) <= now
+    )
+  }
+
+  markReminded(id: string): void {
+    const m = this.db.memos.find((x) => x.id === id)
+    if (m) {
+      m.reminded = true
+      this.flush()
+    }
   }
 }

@@ -26,6 +26,7 @@
 | W-01 技术栈与首版边界 | ZCode 会话 2026-10-27（Windows） | internal | done |
 | W-02 Windows Codex app-server 验证 | ZCode 会话 2026-10-27（Windows） | internal | done |
 | W-03~W-09 Windows 端功能闭环与验收 | ZCode 会话 2026-10-27（Windows） | internal | done（AC-07 人工场景待复验） |
+| W-11 备忘录系统 | ZCode 会话 2026-10-27（Windows） | internal | done（AC-11 真实验证通过） |
 
 ## Coordination State
 

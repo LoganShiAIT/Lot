@@ -16,6 +16,7 @@
 | W-08 | 窗口关闭后台驻留（托盘）、本机通知（Windows）、中断恢复 | W-05, W-07 | done (2026-10-27)，AC-07 人工场景待复验 | AC-07, AC-08 |
 | W-09 | Windows 完整验收：AC-01~06、08~10 逻辑层真实验证通过；AC-07 实现完成待人工复验 | W-06, W-08 | done (2026-10-27)，见 [verify-w09-windows.md](verify-w09-windows.md) | AC-01 至 AC-10 |
 | W-10 | Mac 端适配与复验：构建、通知、Keychain、后台行为及全部 AC 复验 | W-09 | pending | AC-01 至 AC-10 |
+| W-11 | 备忘录系统：对话录入（自然语言时间→绝对时间）、检索、完成、界面面板、到期本机通知、持久化 | W-03, W-04 | done (2026-10-27)，AC-11 真实验证通过（scripts/verify-memo.ts） | AC-11 |
 
 ## Execution Notes
 

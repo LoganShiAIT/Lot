@@ -36,7 +36,16 @@ const api = {
   },
   appendTask: (taskId: string, text: string): Promise<{ ok: boolean; detail?: string }> =>
     ipcRenderer.invoke('task:append', taskId, text),
-  stopTask: (taskId: string): Promise<{ ok: boolean; detail?: string }> => ipcRenderer.invoke('task:stop', taskId)
+  stopTask: (taskId: string): Promise<{ ok: boolean; detail?: string }> => ipcRenderer.invoke('task:stop', taskId),
+  listMemos: (): Promise<unknown[]> => ipcRenderer.invoke('memo:list'),
+  addMemo: (content: string, dueAt?: string): Promise<unknown> => ipcRenderer.invoke('memo:add', content, dueAt),
+  completeMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:complete', id),
+  deleteMemo: (id: string): Promise<boolean> => ipcRenderer.invoke('memo:delete', id),
+  onMemoUpdate: (cb: (memos: unknown[]) => void): (() => void) => {
+    const listener = (_e: unknown, memos: unknown[]) => cb(memos)
+    ipcRenderer.on('memo:update', listener)
+    return () => ipcRenderer.removeListener('memo:update', listener)
+  }
 }
 
 contextBridge.exposeInMainWorld('lot', api)

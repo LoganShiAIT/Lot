@@ -20,6 +20,14 @@ interface Msg {
   done?: boolean
 }
 
+interface Memo {
+  id: string
+  content: string
+  due_at?: string
+  status: 'active' | 'done'
+  created_at: string
+}
+
 interface LotApi {
   getHistory: () => Promise<Msg[]>
   sendChat: (text: string) => void
@@ -35,6 +43,11 @@ interface LotApi {
   onTaskUpdate: (cb: (task: Task) => void) => () => void
   appendTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
   stopTask: (taskId: string) => Promise<{ ok: boolean; detail?: string }>
+  listMemos: () => Promise<Memo[]>
+  addMemo: (content: string, dueAt?: string) => Promise<unknown>
+  completeMemo: (id: string) => Promise<unknown>
+  deleteMemo: (id: string) => Promise<boolean>
+  onMemoUpdate: (cb: (memos: Memo[]) => void) => () => void
 }
 
 declare global {
@@ -56,10 +69,12 @@ const STATUS_LABEL: Record<string, string> = {
 export default function App() {
   const [messages, setMessages] = useState<Msg[]>([])
   const [tasks, setTasks] = useState<Record<string, Task>>({})
+  const [memos, setMemos] = useState<Memo[]>([])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [toolLine, setToolLine] = useState('')
   const [showSettings, setShowSettings] = useState(false)
+  const [showMemos, setShowMemos] = useState(false)
   const [modelReady, setModelReady] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -72,6 +87,7 @@ export default function App() {
       for (const t of list) map[t.id] = t
       setTasks(map)
     })
+    void window.lot.listMemos().then(setMemos)
     void window.lot.isModelConfigured().then(setModelReady)
   }, [])
 
@@ -94,6 +110,7 @@ export default function App() {
       else setToolLine('')
     })
     const offTask = window.lot.onTaskUpdate((t) => setTasks((prev) => ({ ...prev, [t.id]: t })))
+    const offMemo = window.lot.onMemoUpdate((list) => setMemos(list))
     const offDone = window.lot.onDone(() => {
       setStreaming(false)
       setToolLine('')
@@ -106,6 +123,7 @@ export default function App() {
       offDelta()
       offTool()
       offTask()
+      offMemo()
       offDone()
       offError()
     }
@@ -135,11 +153,14 @@ export default function App() {
         <div className="actions">
           <span className={`dot ${modelReady ? 'ok' : 'warn'}`} />
           <span className="status-text">{modelReady ? '模型已配置' : '模型未配置'}</span>
+          <button className="ghost" onClick={() => setShowMemos(!showMemos)}>备忘{memos.filter((m) => m.status === 'active').length > 0 ? `（${memos.filter((m) => m.status === 'active').length}）` : ''}</button>
           <button className="ghost" onClick={() => setShowSettings(!showSettings)}>设置</button>
         </div>
       </header>
 
       {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} onSaved={() => setModelReady(true)} />}
+
+      {showMemos && <MemoPanel memos={memos} />}
 
       <main className="messages">
         {messages.length === 0 && (
@@ -232,8 +253,56 @@ function TaskCard({ task }: { task?: Task }) {
   )
 }
 
-const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; model: string; hint: string }> = {
-  custom: { label: '自定义（OpenAI 兼容）', baseUrl: '', model: '', hint: 'gpt-5.2 / glm-4.7 / …' },
+function MemoPanel({ memos }: { memos: Memo[] }) {
+  const [text, setText] = useState('')
+  const [due, setDue] = useState('')
+  const active = memos.filter((m) => m.status === 'active')
+  const done = memos.filter((m) => m.status === 'done').slice(-5)
+
+  const add = (): void => {
+    if (!text.trim()) return
+    void window.lot.addMemo(text.trim(), due ? new Date(due).toISOString() : undefined)
+    setText('')
+    setDue('')
+  }
+
+  const fmtDue = (iso?: string): string => {
+    if (!iso) return ''
+    const d = new Date(iso)
+    return d.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+
+  return (
+    <div className="memo-panel">
+      <div className="memo-add">
+        <input value={text} placeholder="新备忘内容…" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <input className="due" type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} />
+        <button className="primary" onClick={add}>添加</button>
+      </div>
+      {active.length === 0 && <div className="memo-empty">没有未完成备忘。对话里说「记一下：…」也可以创建。</div>}
+      {active.map((m) => (
+        <div key={m.id} className={`memo-row ${m.due_at && Date.parse(m.due_at) < Date.now() ? 'overdue' : ''}`}>
+          <span className="memo-content">{m.content}</span>
+          {m.due_at && <span className="memo-due">{fmtDue(m.due_at)}</span>}
+          <button className="ghost" onClick={() => void window.lot.completeMemo(m.id)}>完成</button>
+          <button className="ghost danger" onClick={() => void window.lot.deleteMemo(m.id)}>删</button>
+        </div>
+      ))}
+      {done.length > 0 && (
+        <div className="memo-done-list">
+          {done.map((m) => (
+            <div key={m.id} className="memo-row done">
+              <span className="memo-content">{m.content}</span>
+              <button className="ghost danger" onClick={() => void window.lot.deleteMemo(m.id)}>删</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; model: string; hint: string }> = {  custom: { label: '自定义（OpenAI 兼容）', baseUrl: '', model: '', hint: 'gpt-5.2 / glm-4.7 / …' },
   deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', hint: 'deepseek-chat / deepseek-reasoner' },
   openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.2', hint: 'gpt-5.2 / …' }
 }

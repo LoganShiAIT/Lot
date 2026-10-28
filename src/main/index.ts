@@ -148,6 +148,23 @@ function registerIpc(): void {
     }
   })
 
+  ipcMain.handle('memo:list', () => store.listMemos())
+  ipcMain.handle('memo:add', (_e, content: string, dueAt?: string) => {
+    const m = store.addMemo(content, { due_at: dueAt, source: 'manual' })
+    send('memo:update', store.listMemos())
+    return m
+  })
+  ipcMain.handle('memo:complete', (_e, id: string) => {
+    const m = store.completeMemo(id)
+    send('memo:update', store.listMemos())
+    return m
+  })
+  ipcMain.handle('memo:delete', (_e, id: string) => {
+    const ok = store.deleteMemo(id)
+    send('memo:update', store.listMemos())
+    return ok
+  })
+
   ipcMain.on('chat:send', (_e, text: string) => {
     void (async () => {
       try {
@@ -175,6 +192,7 @@ function registerIpc(): void {
           }
         )
         send('chat:done')
+        send('memo:update', store.listMemos())
       } catch (err) {
         send('chat:error', String(err))
       }
@@ -198,6 +216,15 @@ app.whenReady().then(() => {
   registerIpc()
   createWindow()
   createTray()
+  // W-11：到期备忘检查（应用运行期间，每分钟一次，只提醒一次）
+  setInterval(() => {
+    for (const m of store.dueUnreminded()) {
+      const n = new Notification({ title: 'Lot · 备忘到期', body: m.content.slice(0, 160) })
+      n.on('click', () => showWindow())
+      n.show()
+      store.markReminded(m.id)
+    }
+  }, 60_000)
   app.on('activate', () => showWindow())
 })
 

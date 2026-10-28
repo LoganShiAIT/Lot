@@ -12,15 +12,29 @@ import {
 import { TOOL_DEFS, executeTool } from '../tools'
 import type { LotStore, Task } from '../store/store'
 
-const SYSTEM_PROMPT =
+const SYSTEM_PROMPT_BASE =
   '你是 Lot，用户的个人 Agent，运行在用户的 Windows 电脑上（后续同一套代码跑 Mac）。' +
   '规则：默认先讨论、直接回答；你可以调用只读工具（列目录/读文件）了解情况；' +
+  '你内置备忘录系统：用户说「记一下/备忘/别忘了/提醒我…」时立即调用 create_memo（时间换算为 ISO 8601 绝对时间，含时区偏移，如 2026-10-28T09:00:00+08:00），' +
+  '用户查询备忘时用 search_memos / list_memos，确认办完时用 complete_memo；' +
   '涉及写文件、运行命令、编码任务时不要自己动手，告诉用户可以说「帮我做：…」交给 Codex 执行。' +
   '回答简洁、如实，不确定就说不确定。'
 
 const DELEGATE_RE = /(帮我做|请执行|执行以下|执行任务|委派|交给\s?codex|去完成|跑一下这个任务)/i
 const DISCUSS_RE = /(先讨论|只讨论|先别做|只读)/i
-const MAX_TOOL_ROUNDS = 4
+const MAX_TOOL_ROUNDS = 6
+
+function localIsoNow(): string {
+  const d = new Date()
+  const off = -d.getTimezoneOffset()
+  const sign = off >= 0 ? '+' : '-'
+  const pad = (n: number): string => String(Math.abs(n)).padStart(2, '0')
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` +
+    `${sign}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`
+  )
+}
 
 export type AgentEvent =
   | { type: 'delta'; text: string }
@@ -65,9 +79,12 @@ export class Agent {
       return
     }
 
-    // 模型 + 工具循环
+    // 模型 + 工具循环（每轮注入当前时间，供备忘时间换算）
     const history = this.listChatMessages()
-    const messages: ChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }, ...history]
+    const messages: ChatMessage[] = [
+      { role: 'system', content: `${SYSTEM_PROMPT_BASE}\n当前时间：${localIsoNow()}` },
+      ...history
+    ]
     let finalText = ''
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       let roundText = ''
@@ -87,7 +104,7 @@ export class Agent {
       messages.push({ role: 'assistant', content: roundText, tool_calls: toWireToolCalls(toolCalls) })
       for (const call of toolCalls) {
         emit({ type: 'tool_start', name: call.name, args: call.arguments })
-        const result = executeTool(call.name, call.arguments)
+        const result = executeTool(call.name, call.arguments, { store: this.store })
         emit({ type: 'tool_result', name: call.name, ok: result.ok, output: result.output })
         this.store.addMessage('default', 'tool', result.output.slice(0, 8000), { tool_name: call.name })
         messages.push({ role: 'tool', content: result.output.slice(0, 16000), tool_call_id: call.id, name: call.name })

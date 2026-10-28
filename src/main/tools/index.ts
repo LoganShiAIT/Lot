@@ -3,6 +3,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
+import type { LotStore } from '../store/store'
 
 export interface ToolDef {
   type: 'function'
@@ -12,6 +13,11 @@ export interface ToolDef {
 export interface ToolResult {
   ok: boolean
   output: string
+}
+
+/** 工具执行上下文：备忘录工具操作 Lot 自身数据，不触碰文件系统 */
+export interface ToolContext {
+  store: LotStore
 }
 
 export function allowedRoots(): string[] {
@@ -53,10 +59,65 @@ export const TOOL_DEFS: ToolDef[] = [
         required: ['path']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_memo',
+      description: '创建一条备忘录。用户说「记一下/备忘/别忘了/提醒我…」时使用；自然语言时间须换算为 ISO 8601 绝对时间（含时区偏移）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          content: { type: 'string', description: '备忘内容（简洁、保留关键信息）' },
+          due_at: { type: 'string', description: '到期时间，ISO 8601，如 2026-10-28T09:00:00+08:00；无时间则省略' }
+        },
+        required: ['content']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_memos',
+      description: '按关键词检索备忘录（含已完成）。用户问「我记过什么…/什么时候…」时使用。',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string', description: '关键词' } },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_memos',
+      description: '列出备忘录。默认只列未完成的。',
+      parameters: {
+        type: 'object',
+        properties: { status: { type: 'string', enum: ['active', 'done'], description: '默认 active' } },
+        required: []
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'complete_memo',
+      description: '把一条备忘标记为已完成。',
+      parameters: {
+        type: 'object',
+        properties: { id: { type: 'string', description: '备忘 id（来自 list/search 结果）' } },
+        required: ['id']
+      }
+    }
   }
 ]
 
-export function executeTool(name: string, argsJson: string): ToolResult {
+function fmtMemo(m: { id: string; content: string; due_at?: string; status: string }): string {
+  return `[${m.status === 'done' ? '已完成' : '未完成'}] ${m.id} ${m.content}${m.due_at ? `（到期 ${m.due_at}）` : ''}`
+}
+
+export function executeTool(name: string, argsJson: string, ctx: ToolContext): ToolResult {
   let args: Record<string, unknown>
   try {
     args = JSON.parse(argsJson || '{}')
@@ -79,8 +140,35 @@ export function executeTool(name: string, argsJson: string): ToolResult {
       const text = buf.subarray(0, max).toString('utf-8')
       return { ok: true, output: buf.length > max ? text + `\n…(截断，共 ${buf.length} 字节)` : text }
     }
+    if (name === 'create_memo') {
+      const content = String(args.content ?? '').trim()
+      if (!content) return { ok: false, output: 'content 不能为空' }
+      let due = args.due_at ? String(args.due_at) : undefined
+      if (due && Number.isNaN(Date.parse(due))) return { ok: false, output: `due_at 不是合法时间：${due}` }
+      const m = ctx.store.addMemo(content, { due_at: due, source: 'chat' })
+      return { ok: true, output: `已创建备忘 ${m.id}：${m.content}${m.due_at ? `（到期 ${m.due_at}）` : ''}` }
+    }
+    if (name === 'search_memos') {
+      const hits = ctx.store.searchMemos(String(args.query ?? ''))
+      return { ok: true, output: hits.length === 0 ? '（无匹配）' : hits.map(fmtMemo).join('\n') }
+    }
+    if (name === 'list_memos') {
+      const status = args.status === 'done' ? 'done' : 'active'
+      const list = ctx.store.listMemos(status)
+      return { ok: true, output: list.length === 0 ? '（无）' : list.map(fmtMemo).join('\n') }
+    }
+    if (name === 'complete_memo') {
+      const m = ctx.store.completeMemo(String(args.id ?? ''))
+      return m ? { ok: true, output: `备忘 ${m.id} 已完成：${m.content}` } : { ok: false, output: '未找到该 id' }
+    }
     return { ok: false, output: `未知工具：${name}` }
   } catch (err) {
     return { ok: false, output: `工具执行失败：${(err as Error).message}` }
+  }
+}
+
+const this_ = {
+  fmtMemo(m: { id: string; content: string; due_at?: string; status: string }): string {
+    return `[${m.status === 'done' ? '已完成' : '未完成'}] ${m.id} ${m.content}${m.due_at ? `（到期 ${m.due_at}）` : ''}`
   }
 }
