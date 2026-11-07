@@ -2,7 +2,7 @@
 // 决策记录：SQLite(better-sqlite3) 因 Electron/Node 双 ABI 重编成本暂缓，接口按表结构设计，后续可平移。
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 
 export type TaskStatus = 'queued' | 'running' | 'needs_input' | 'completed' | 'failed' | 'stopped' | 'pending_check'
 
@@ -14,6 +14,7 @@ export interface Message {
   kind: 'text' | 'task-card'
   task_id?: string
   tool_name?: string
+  source?: 'desktop' | 'phone'
   created_at: string
 }
 
@@ -35,9 +36,18 @@ export interface Task {
   updated_at: string
 }
 
+export interface RemoteSettings {
+  enabled: boolean
+  allowLan: boolean
+  port: number
+  allowPhoneChat: boolean
+  allowPhoneDelegate: boolean
+}
+
 export interface Settings {
   model: { baseUrl: string; model: string; apiKey?: string } | null
   codex?: { cwd?: string }
+  remote?: RemoteSettings
 }
 
 export interface Memo {
@@ -46,9 +56,24 @@ export interface Memo {
   due_at?: string
   status: 'active' | 'done'
   reminded: boolean
-  source: 'chat' | 'manual'
+  source: 'chat' | 'manual' | 'phone'
   created_at: string
   updated_at: string
+}
+
+export interface PairedDevice {
+  id: string
+  name: string
+  tokenHash: string
+  createdAt: string
+  lastSeenAt: string
+}
+
+export interface DeviceSummary {
+  id: string
+  name: string
+  createdAt: string
+  lastSeenAt: string
 }
 
 interface DbShape {
@@ -57,8 +82,55 @@ interface DbShape {
   tasks: Task[]
   task_events: { id: number; task_id: string; method: string; payload: string; created_at: string }[]
   memos: Memo[]
+  devices: PairedDevice[]
   settings: Settings
   seq: { message: number; event: number }
+}
+
+export const DEFAULT_REMOTE_PORT = 47321
+const MAX_DEVICES = 8
+
+export function defaultRemote(): RemoteSettings {
+  return {
+    enabled: false,
+    allowLan: false,
+    port: DEFAULT_REMOTE_PORT,
+    allowPhoneChat: false,
+    allowPhoneDelegate: false
+  }
+}
+
+export function clampPort(port: number | undefined): number {
+  if (port === undefined || !Number.isInteger(port) || port < 1024 || port > 65535) return DEFAULT_REMOTE_PORT
+  return port
+}
+
+/** 补齐远程开关。手机发起执行必须同时允许手机发消息。 */
+export function normalizeSettings(input?: Partial<Settings> | null): Settings {
+  const remote: RemoteSettings = { ...defaultRemote(), ...input?.remote }
+  remote.port = clampPort(remote.port)
+  if (!remote.allowPhoneChat) remote.allowPhoneDelegate = false
+  return {
+    model: input?.model ? { ...input.model } : null,
+    codex: input?.codex ? { ...input.codex } : undefined,
+    remote
+  }
+}
+
+export function mergeSettings(prev: Settings, patch: Partial<Settings>): Settings {
+  const base = normalizeSettings(prev)
+  const model = patch.model
+    ? {
+        baseUrl: patch.model.baseUrl,
+        model: patch.model.model,
+        apiKey: patch.model.apiKey === '********' ? base.model?.apiKey : patch.model.apiKey
+      }
+    : base.model
+  return normalizeSettings({
+    model,
+    codex: patch.codex ? { ...base.codex, ...patch.codex } : base.codex,
+    remote: patch.remote ? { ...base.remote, ...patch.remote } : base.remote
+  })
 }
 
 const DEFAULT_CONVERSATION = 'default'
@@ -82,13 +154,21 @@ export class LotStore {
       tasks: [],
       task_events: [],
       memos: [],
+      devices: [],
       settings: this.migrateLegacySettings(),
       seq: { message: 1, event: 1 }
     }
     try {
       const parsed = JSON.parse(readFileSync(this.file(), 'utf-8')) as Partial<DbShape>
       // 字段级合并：旧版本数据文件可能缺少新增字段
-      return { ...fresh, ...parsed, seq: { ...fresh.seq, ...parsed.seq } }
+      return {
+        ...fresh,
+        ...parsed,
+        memos: Array.isArray(parsed.memos) ? parsed.memos : fresh.memos,
+        devices: Array.isArray(parsed.devices) ? parsed.devices : fresh.devices,
+        settings: normalizeSettings(parsed.settings ?? fresh.settings),
+        seq: { ...fresh.seq, ...(parsed.seq ?? {}) }
+      }
     } catch {
       return fresh
     }
@@ -100,12 +180,12 @@ export class LotStore {
       const legacy = JSON.parse(readFileSync(join(this.dir, 'settings.json'), 'utf-8'))
       if (legacy?.model) {
         writeFileSync(join(this.dir, 'settings.json'), JSON.stringify(legacy), 'utf-8')
-        return legacy
+        return normalizeSettings(legacy)
       }
     } catch {
       // 无旧配置
     }
-    return { model: null }
+    return normalizeSettings({ model: null })
   }
 
   private flush(): void {
@@ -115,11 +195,16 @@ export class LotStore {
   }
 
   getSettings(): Settings {
-    return this.db.settings
+    return normalizeSettings(this.db.settings)
   }
 
   saveSettings(s: Settings): void {
-    this.db.settings = s
+    const next = normalizeSettings(s)
+    this.db.settings = {
+      model: next.model ? { ...next.model } : null,
+      codex: next.codex ? { ...next.codex } : undefined,
+      remote: { ...next.remote! }
+    }
     this.flush()
   }
 
@@ -132,6 +217,7 @@ export class LotStore {
       kind: opts.kind ?? 'text',
       task_id: opts.task_id,
       tool_name: opts.tool_name,
+      source: opts.source,
       created_at: new Date().toISOString()
     }
     this.db.messages.push(m)
@@ -194,7 +280,7 @@ export class LotStore {
 
   // ---- 备忘录（W-11） ----
 
-  addMemo(content: string, opts: { due_at?: string; source: 'chat' | 'manual' } = { source: 'manual' }): Memo {
+  addMemo(content: string, opts: { due_at?: string; source: Memo['source'] } = { source: 'manual' }): Memo {
     const now = new Date().toISOString()
     const m: Memo = {
       id: randomUUID().slice(0, 8),
@@ -230,6 +316,17 @@ export class LotStore {
     return m
   }
 
+  /** 撤销完成。到期提醒重新武装，便于再次通知。 */
+  reopenMemo(id: string): Memo | null {
+    const m = this.db.memos.find((x) => x.id === id)
+    if (!m) return null
+    m.status = 'active'
+    m.reminded = false
+    m.updated_at = new Date().toISOString()
+    this.flush()
+    return m
+  }
+
   deleteMemo(id: string): boolean {
     const before = this.db.memos.length
     this.db.memos = this.db.memos.filter((m) => m.id !== id)
@@ -252,5 +349,55 @@ export class LotStore {
       m.reminded = true
       this.flush()
     }
+  }
+
+  // ---- 已配对手机（只存令牌哈希） ----
+
+  addDevice(name: string, tokenHash: string): PairedDevice {
+    if (this.db.devices.length >= MAX_DEVICES) throw new Error('已配对设备已达上限（8）')
+    const now = new Date().toISOString()
+    const device: PairedDevice = {
+      id: randomUUID(),
+      name: name.trim().slice(0, 40) || 'iPhone',
+      tokenHash,
+      createdAt: now,
+      lastSeenAt: now
+    }
+    this.db.devices.push(device)
+    this.flush()
+    return device
+  }
+
+  listDeviceSummaries(): DeviceSummary[] {
+    return this.db.devices.map((d) => ({
+      id: d.id,
+      name: d.name,
+      createdAt: d.createdAt,
+      lastSeenAt: d.lastSeenAt
+    }))
+  }
+
+  findDeviceByHash(tokenHash: string): PairedDevice | null {
+    return (
+      this.db.devices.find((d) => {
+        if (d.tokenHash.length !== tokenHash.length) return false
+        return timingSafeEqual(Buffer.from(d.tokenHash), Buffer.from(tokenHash))
+      }) ?? null
+    )
+  }
+
+  touchDevice(id: string): void {
+    const d = this.db.devices.find((x) => x.id === id)
+    if (!d) return
+    d.lastSeenAt = new Date().toISOString()
+    this.flush()
+  }
+
+  revokeDevice(id: string): boolean {
+    const before = this.db.devices.length
+    this.db.devices = this.db.devices.filter((d) => d.id !== id)
+    if (this.db.devices.length === before) return false
+    this.flush()
+    return true
   }
 }

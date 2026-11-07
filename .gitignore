@@ -4,3 +4,6 @@ dist/
 *.local
 .DS_Store
 .zcode/
+ios/**/build/
+**/xcuserdata/
+DerivedData/

@@ -2,7 +2,9 @@
 
 在 Mac 与 Windows 上运行个人 Agent，用一个持续的主对话调用本机工具、委派 Codex 任务，并把进度和结果带回原对话。模型以云端 API 为主，预留本地模型服务接口，iOS App 后续接入。
 
-**当前状态：Windows 端首版功能闭环完成（2026-10-27，W-01~W-09 + W-11 备忘录）：主对话（先讨论默认 /「帮我做」委派 Codex）、只读工具、任务卡片（追加/停止/结果）、备忘录（对话录入/检索/到期通知）、关窗驻留 + 托盘 + 通知、重开恢复；验收见 W-09 记录。Mac 端适配复验（W-10）待执行。技术栈 Electron + TypeScript，模型与 Codex 后端统一 DeepSeek。**
+**当前状态：Windows 端首版功能仍在（2026-10-27，W-01~W-09 + W-11）。2026-11-07 在同一套 Electron 代码上加了 Mac 窗口/菜单适配（未在 macOS 上复验）、常驻备忘栏，以及默认关闭的手机控制。iPhone 工程在 `ios/LotMobile`，本仓库的 Linux 环境没有编译它。Mac 端整体验收（W-10）仍待在真机上执行。**
+
+桌面开发：`npm install`，`npm test`，`npm run typecheck`，`npm run dev`。手机协议测试包含在 `npm test` 里，不会连接真实模型。iOS 构建步骤见 [ios/README.md](ios/README.md)。
 
 先阅读 [项目目标与首版方案](HandoffDocs/tasks/personal-agent-desktop-v1/brief.md)。
 

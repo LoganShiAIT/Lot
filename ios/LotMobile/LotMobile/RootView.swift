@@ -1,0 +1,258 @@
+import SwiftUI
+
+struct RootView: View {
+    @EnvironmentObject private var session: Session
+
+    var body: some View {
+        Group {
+            if session.mode == .signedOut {
+                PairingView()
+            } else {
+                ConnectedView()
+            }
+        }
+        .tint(LotColor.ink)
+        .task {
+            if session.mode == .live { await session.refresh() }
+        }
+    }
+}
+
+struct PairingView: View {
+    @EnvironmentObject private var session: Session
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("在电脑的 Lot 里打开「手机」，启用控制后再生成配对码。这里只保存设备令牌，不保存模型密钥。")
+                        .font(.footnote)
+                        .foregroundStyle(LotColor.ink.opacity(0.7))
+                }
+                Section("这台电脑") {
+                    TextField("局域网地址", text: $session.host)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("端口", text: $session.port)
+                        .keyboardType(.numberPad)
+                    TextField("配对码", text: $session.code)
+                        .keyboardType(.numberPad)
+                    TextField("手机名称", text: $session.deviceName)
+                }
+                if let banner = session.banner {
+                    Section { Text(banner).foregroundStyle(LotColor.overdue) }
+                }
+                Section {
+                    Button(session.busy ? "正在配对…" : "配对") { Task { await session.pair() } }
+                        .disabled(session.busy)
+                    Button("先看演示界面") { session.enterDemo() }
+                }
+            }
+            .navigationTitle("连接 Lot")
+            .scrollContentBackground(.hidden)
+            .background(LotColor.paper)
+        }
+    }
+}
+
+struct ConnectedView: View {
+    @EnvironmentObject private var session: Session
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if session.isDemo {
+                Text("演示数据 · 没有连接你的电脑")
+                    .font(.footnote.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(LotColor.demo)
+            } else if let banner = session.banner {
+                Text(banner)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(LotColor.overdue.opacity(0.15))
+            }
+            TabView {
+                MemoPhoneView().tabItem { Label("备忘", systemImage: "bookmark") }
+                ConversationPhoneView().tabItem { Label("对话", systemImage: "text.bubble") }
+                TasksPhoneView().tabItem { Label("任务", systemImage: "checklist") }
+            }
+        }
+        .background(LotColor.paper)
+    }
+}
+
+struct MemoPhoneView: View {
+    @EnvironmentObject private var session: Session
+    @State private var draft = ""
+    @State private var query = ""
+    @State private var showDone = false
+
+    private var visible: [MemoDTO] {
+        session.memos.filter { memo in
+            (showDone ? memo.status == "done" : memo.status == "active") &&
+            (query.isEmpty || memo.content.localizedCaseInsensitiveContains(query))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("写一条备忘", text: $draft)
+                    Button("记下") {
+                        let text = draft
+                        draft = ""
+                        Task { await session.addMemo(content: text, dueAt: nil) }
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                Section {
+                    TextField("搜索", text: $query)
+                    Picker("范围", selection: $showDone) {
+                        Text("未完成").tag(false)
+                        Text("已完成").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Section {
+                    if visible.isEmpty {
+                        Text(query.isEmpty ? "没有备忘" : "没有匹配")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(visible) { memo in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(memo.content).font(.body)
+                            Text(memoLine(memo)).font(.caption).foregroundStyle(memo.status == "active" && isOverdue(memo) ? LotColor.overdue : .secondary)
+                            Button(memo.status == "done" ? "撤销" : "完成") {
+                                Task { await session.setMemo(memo, done: memo.status != "done") }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .navigationTitle("备忘")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { disconnect }
+            }
+            .refreshable { await session.refresh() }
+        }
+    }
+
+    private var disconnect: some View {
+        Button(session.isDemo ? "离开演示" : "断开") { session.disconnect() }
+    }
+}
+
+struct ConversationPhoneView: View {
+    @EnvironmentObject private var session: Session
+    @State private var draft = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if session.status?.allowPhoneChat == false && !session.isDemo {
+                    Text("电脑端没有允许手机发消息。你可以查看，不能从这里开口。")
+                        .font(.footnote)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(LotColor.paper)
+                }
+                List(session.messages) { message in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(message.role == "user" ? (message.source == "phone" ? "我 · 手机" : "我 · 电脑") : "Lot")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(message.content)
+                    }
+                }
+                .listStyle(.plain)
+                HStack {
+                    TextField(session.status?.allowPhoneChat == false && !session.isDemo ? "发消息未授权" : "发到主对话", text: $draft)
+                        .textFieldStyle(.roundedBorder)
+                    Button("发送") {
+                        let text = draft
+                        draft = ""
+                        Task { await session.sendChat(text) }
+                    }
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (session.status?.allowPhoneChat == false && !session.isDemo))
+                }
+                .padding(12)
+            }
+            .navigationTitle("主对话")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(session.isDemo ? "离开演示" : "断开") { session.disconnect() } } }
+            .refreshable { await session.refresh() }
+        }
+    }
+}
+
+struct TasksPhoneView: View {
+    @EnvironmentObject private var session: Session
+
+    var body: some View {
+        NavigationStack {
+            List(session.tasks) { task in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(statusTitle(task.status)).font(.caption.weight(.semibold))
+                    Text(task.title).font(.body)
+                    if let progress = task.progress, !progress.isEmpty {
+                        Text(progress).font(.caption).foregroundStyle(.secondary).lineLimit(4)
+                    }
+                    if let summary = task.summary, !summary.isEmpty {
+                        Text(summary).font(.callout)
+                    }
+                    if task.status == "running" || task.status == "queued" {
+                        Button("停止这个任务") { Task { await session.stopTask(task) } }
+                            .buttonStyle(.bordered)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .navigationTitle("执行进度")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(session.isDemo ? "离开演示" : "断开") { session.disconnect() } } }
+            .refreshable { await session.refresh() }
+            .overlay {
+                if session.tasks.isEmpty {
+                    Text("没有任务").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+private func statusTitle(_ status: String) -> String {
+    switch status {
+    case "queued": return "等待执行"
+    case "running": return "执行中"
+    case "needs_input": return "需要回答"
+    case "completed": return "完成"
+    case "failed": return "失败"
+    case "stopped": return "已停止"
+    case "pending_check": return "待核对"
+    default: return status
+    }
+}
+
+private func isOverdue(_ memo: MemoDTO) -> Bool {
+    guard let due = memo.dueAt else { return false }
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime]
+    guard let date = formatter.date(from: due) else { return false }
+    return date < Date()
+}
+
+private func memoLine(_ memo: MemoDTO) -> String {
+    let source = memo.source == "phone" ? "手机" : memo.source == "chat" ? "对话" : "手记"
+    if let due = memo.dueAt { return "\(source) · \(due)" }
+    return source
+}
+
+enum LotColor {
+    static let paper = Color(red: 0.953, green: 0.925, blue: 0.875)
+    static let ink = Color(red: 0.122, green: 0.306, blue: 0.373)
+    static let overdue = Color(red: 0.549, green: 0.227, blue: 0.184)
+    static let demo = Color(red: 0.965, green: 0.886, blue: 0.722)
+}

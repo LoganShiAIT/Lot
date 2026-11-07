@@ -1,0 +1,251 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		BA000000000000000000000001 /* LotMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000002 /* LotMobileApp.swift */; };
+		BA000000000000000000000002 /* LotClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000003 /* LotClient.swift */; };
+		BA000000000000000000000003 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000004 /* KeychainStore.swift */; };
+		BA000000000000000000000004 /* SessionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000005 /* SessionModel.swift */; };
+		BA000000000000000000000005 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000006 /* RootView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		AA000000000000000000000001 /* Lot.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lot.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA000000000000000000000002 /* LotMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LotMobileApp.swift; sourceTree = "<group>"; };
+		AA000000000000000000000003 /* LotClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LotClient.swift; sourceTree = "<group>"; };
+		AA000000000000000000000004 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
+		AA000000000000000000000005 /* SessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionModel.swift; sourceTree = "<group>"; };
+		AA000000000000000000000006 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		AA000000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		FW000000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		GR000000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				GR000000000000000000000002 /* LotMobile */,
+				GR000000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		GR000000000000000000000002 /* LotMobile */ = {
+			isa = PBXGroup;
+			children = (
+				AA000000000000000000000002 /* LotMobileApp.swift */,
+				AA000000000000000000000003 /* LotClient.swift */,
+				AA000000000000000000000004 /* KeychainStore.swift */,
+				AA000000000000000000000005 /* SessionModel.swift */,
+				AA000000000000000000000006 /* RootView.swift */,
+				AA000000000000000000000007 /* Info.plist */,
+			);
+			path = LotMobile;
+			sourceTree = "<group>";
+		};
+		GR000000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AA000000000000000000000001 /* Lot.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		TA000000000000000000000001 /* LotMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CL000000000000000000000002 /* Build configuration list for PBXNativeTarget "LotMobile" */;
+			buildPhases = (
+				SO000000000000000000000001 /* Sources */,
+				FW000000000000000000000001 /* Frameworks */,
+				RE000000000000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LotMobile;
+			productName = Lot;
+			productReference = AA000000000000000000000001 /* Lot.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		PR000000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					TA000000000000000000000001 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+				};
+			};
+			buildConfigurationList = CL000000000000000000000001 /* Build configuration list for PBXProject "LotMobile" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = GR000000000000000000000001;
+			productRefGroup = GR000000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				TA000000000000000000000001 /* LotMobile */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		RE000000000000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		SO000000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BA000000000000000000000001 /* LotMobileApp.swift in Sources */,
+				BA000000000000000000000002 /* LotClient.swift in Sources */,
+				BA000000000000000000000003 /* KeychainStore.swift in Sources */,
+				BA000000000000000000000004 /* SessionModel.swift in Sources */,
+				BA000000000000000000000005 /* RootView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		BC000000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				GCC_DYNAMIC_NO_PIC = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		BC000000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		BC000000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LotMobile/Info.plist;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.lot.mobile;
+				PRODUCT_NAME = Lot;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		BC000000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGN_IDENTITY = "";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = LotMobile/Info.plist;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.lot.mobile;
+				PRODUCT_NAME = Lot;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		CL000000000000000000000001 /* Build configuration list for PBXProject "LotMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BC000000000000000000000001 /* Debug */,
+				BC000000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CL000000000000000000000002 /* Build configuration list for PBXNativeTarget "LotMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BC000000000000000000000003 /* Debug */,
+				BC000000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = PR000000000000000000000001 /* Project object */;
+}

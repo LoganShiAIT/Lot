@@ -11,6 +11,7 @@ import {
 } from '../models/openaiCompat'
 import { TOOL_DEFS, executeTool } from '../tools'
 import type { LotStore, Task } from '../store/store'
+import { looksLikeDelegate } from './intent'
 
 const SYSTEM_PROMPT_BASE =
   '你是 Lot，用户的个人 Agent，运行在用户的 Windows 电脑上（后续同一套代码跑 Mac）。' +
@@ -20,8 +21,6 @@ const SYSTEM_PROMPT_BASE =
   '涉及写文件、运行命令、编码任务时不要自己动手，告诉用户可以说「帮我做：…」交给 Codex 执行。' +
   '回答简洁、如实，不确定就说不确定。'
 
-const DELEGATE_RE = /(帮我做|请执行|执行以下|执行任务|委派|交给\s?codex|去完成|跑一下这个任务)/i
-const DISCUSS_RE = /(先讨论|只讨论|先别做|只读)/i
 const MAX_TOOL_ROUNDS = 6
 
 function localIsoNow(): string {
@@ -55,9 +54,10 @@ export class Agent {
   async chat(
     userText: string,
     emit: (e: AgentEvent) => void,
-    delegate: (instruction: string, cwd: string) => Task
+    delegate: (instruction: string, cwd: string) => Task,
+    opts?: { allowDelegate?: boolean; source?: 'desktop' | 'phone' }
   ): Promise<void> {
-    this.store.addMessage('default', 'user', userText)
+    this.store.addMessage('default', 'user', userText, { source: opts?.source ?? 'desktop' })
 
     const cfg = this.getModelConfig()
     if (!isConfigured(cfg)) {
@@ -67,8 +67,8 @@ export class Agent {
       return
     }
 
-    // 委派判定（W-07 入口）：明确执行意图且未被「先讨论」约束
-    if (DELEGATE_RE.test(userText) && !DISCUSS_RE.test(userText)) {
+    // 委派判定（W-07 入口）：明确执行意图且未被「先讨论」约束。手机默认不允许委派。
+    if (opts?.allowDelegate !== false && looksLikeDelegate(userText)) {
       const cwd = this.extractCwd(userText) ?? this.store.getSettings().codex?.cwd ?? process.cwd()
       const task = delegate(userText, cwd)
       this.store.addMessage('default', 'assistant', task.id, { kind: 'task-card', task_id: task.id })

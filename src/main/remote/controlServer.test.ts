@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { LotStore } from '../store/store'
+import { ControlServer } from './controlServer'
+
+const SECRET = 'sk-test-SHOULD-NOT-LEAK'
+
+async function call(
+  port: number,
+  path: string,
+  opts: { method?: string; token?: string; body?: unknown } = {}
+): Promise<{ status: number; text: string; json: Record<string, unknown> | null }> {
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method: opts.method ?? 'GET',
+    headers: {
+      ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+      ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {})
+    },
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
+  })
+  const text = await res.text()
+  return { status: res.status, text, json: text ? (JSON.parse(text) as Record<string, unknown>) : null }
+}
+
+function boot(opts?: { chat?: boolean; delegate?: boolean; now?: () => number; onChat?: (text: string) => Promise<void>; onStop?: (id: string) => Promise<void> }) {
+  const store = new LotStore(mkdtempSync(join(tmpdir(), 'lot-remote-')))
+  store.saveSettings({
+    model: { baseUrl: 'https://example.test/v1', model: 'demo', apiKey: SECRET },
+    remote: {
+      enabled: true,
+      allowLan: false,
+      port: 47321,
+      allowPhoneChat: opts?.chat ?? false,
+      allowPhoneDelegate: opts?.delegate ?? false
+    }
+  })
+  store.addMessage('default', 'user', '桌面上的一句话', { source: 'desktop' })
+  store.addMessage('default', 'tool', `工具输出里没有必要出现，但这里故意放 ${SECRET}`, { tool_name: 'read_file' })
+  const server = new ControlServer({
+    store,
+    host: '127.0.0.1',
+    port: 0,
+    allowPhoneChat: opts?.chat ?? false,
+    allowPhoneDelegate: opts?.delegate ?? false,
+    now: opts?.now,
+    onChat: opts?.onChat,
+    onStopTask: opts?.onStop
+  })
+  return { store, server }
+}
+
+test('未配对不能读数据，配对后也看不到密钥和工具原文', async () => {
+  const { store, server } = boot()
+  await server.start()
+  try {
+    const port = server.listeningPort()
+    const anon = await call(port, '/v1/memos')
+    assert.equal(anon.status, 401)
+
+    const missing = await call(port, '/v1/exec', { token: 'nope' })
+    assert.equal(missing.status, 401)
+
+    const issued = server.issuePairCode()
+    const wrong = await call(port, '/v1/pair', { method: 'POST', body: { code: '00000000', deviceName: 'x' } })
+    assert.equal(wrong.status, 401)
+    const paired = await call(port, '/v1/pair', { method: 'POST', body: { code: issued.code, deviceName: '测试手机' } })
+    assert.equal(paired.status, 200)
+    const token = String(paired.json?.token)
+    assert.equal(token.length > 20, true)
+    const again = await call(port, '/v1/pair', { method: 'POST', body: { code: issued.code, deviceName: '第二次' } })
+    assert.equal(again.status, 401)
+
+    const status = await call(port, '/v1/status', { token })
+    assert.equal(status.status, 200)
+    assert.equal(status.json?.modelConfigured, true)
+    assert.equal(status.text.includes(SECRET), false)
+    assert.equal(status.text.includes('tokenHash'), false)
+
+    const convo = await call(port, '/v1/conversation', { token })
+    assert.equal(convo.text.includes('桌面上的一句话'), true)
+    assert.equal(convo.text.includes(SECRET), false)
+
+    const exec = await call(port, '/v1/exec', { method: 'POST', token, body: { cmd: 'id' } })
+    assert.equal(exec.status, 404)
+
+    const created = await call(port, '/v1/memos', { method: 'POST', token, body: { content: '从手机记下', dueAt: '2026-11-08T09:00:00+08:00' } })
+    assert.equal(created.status, 200)
+    const id = String((created.json?.memo as { id: string }).id)
+    assert.equal(store.listMemos().some((m) => m.id === id && m.source === 'phone'), true)
+    const done = await call(port, `/v1/memos/${id}/complete`, { method: 'POST', token })
+    assert.equal((done.json?.memo as { status: string }).status, 'done')
+    const back = await call(port, `/v1/memos/${id}/reopen`, { method: 'POST', token })
+    assert.equal((back.json?.memo as { status: string }).status, 'active')
+    assert.equal(back.text.includes(SECRET), false)
+
+    store.revokeDevice(String(paired.json?.deviceId))
+    const revoked = await call(port, '/v1/memos', { token })
+    assert.equal(revoked.status, 401)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('手机发消息和发起执行都要电脑端单独允许', async () => {
+  let seen = ''
+  const { server } = boot({
+    chat: true,
+    delegate: false,
+    onChat: async (text) => {
+      seen = text
+    }
+  })
+  await server.start()
+  try {
+    const port = server.listeningPort()
+    const token = String((await call(port, '/v1/pair', { method: 'POST', body: { code: server.issuePairCode().code } })).json?.token)
+    const blocked = await call(port, '/v1/chat', { method: 'POST', token, body: { text: '帮我做：删除文件' } })
+    assert.equal(blocked.status, 403)
+    assert.equal(blocked.json?.error, 'phone_delegate_disabled')
+    assert.equal(seen, '')
+    const ok = await call(port, '/v1/chat', { method: 'POST', token, body: { text: '先讨论一下晚餐' } })
+    assert.equal(ok.status, 202)
+    assert.equal(seen, '先讨论一下晚餐')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('未允许手机发消息时不会调用对话处理', async () => {
+  let calls = 0
+  const { server } = boot({
+    chat: false,
+    onChat: async () => {
+      calls += 1
+    }
+  })
+  await server.start()
+  try {
+    const port = server.listeningPort()
+    const token = String((await call(port, '/v1/pair', { method: 'POST', body: { code: server.issuePairCode().code } })).json?.token)
+    const res = await call(port, '/v1/chat', { method: 'POST', token, body: { text: '在吗' } })
+    assert.equal(res.status, 403)
+    assert.equal(calls, 0)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('配对码过期、停止任务只走注入的处理函数', async () => {
+  let now = Date.parse('2026-11-07T00:00:00Z')
+  let stopped = ''
+  const { store, server } = boot({
+    now: () => now,
+    onStop: async (id) => {
+      stopped = id
+      store.updateTask(id, { status: 'stopped' })
+    }
+  })
+  const task = store.createTask({
+    conversation_id: 'default',
+    kind: 'codex',
+    title: '跑测试',
+    instruction: '不要连接外部模型',
+    cwd: '/tmp/lot-work'
+  })
+  await server.start()
+  try {
+    const port = server.listeningPort()
+    const code = server.issuePairCode().code
+    now += 5 * 60 * 1000 + 1
+    const expired = await call(port, '/v1/pair', { method: 'POST', body: { code } })
+    assert.equal(expired.status, 401)
+    now = Date.parse('2026-11-07T00:00:00Z')
+    const token = String((await call(port, '/v1/pair', { method: 'POST', body: { code: server.issuePairCode().code } })).json?.token)
+    const stop = await call(port, `/v1/tasks/${task.id}/stop`, { method: 'POST', token })
+    assert.equal(stop.status, 202)
+    assert.equal(stopped, task.id)
+    assert.equal(store.getTask(task.id)?.status, 'stopped')
+  } finally {
+    await server.stop()
+  }
+})

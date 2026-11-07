@@ -1,0 +1,100 @@
+import Foundation
+
+struct StatusDTO: Codable {
+    var app: String
+    var version: String
+    var platform: String
+    var modelConfigured: Bool
+    var allowPhoneChat: Bool
+    var allowPhoneDelegate: Bool
+    var activeTasks: Int
+}
+
+struct MemoDTO: Codable, Identifiable {
+    var id: String
+    var content: String
+    var dueAt: String?
+    var status: String
+    var source: String
+    var createdAt: String
+    var updatedAt: String
+}
+
+struct MessageDTO: Codable, Identifiable {
+    var id: Int
+    var role: String
+    var content: String
+    var source: String
+    var createdAt: String
+}
+
+struct TaskDTO: Codable, Identifiable {
+    var id: String
+    var title: String
+    var status: String
+    var progress: String?
+    var summary: String?
+    var error: String?
+    var cwd: String
+    var updatedAt: String
+}
+
+struct PairDTO: Codable {
+    var token: String
+    var deviceId: String
+    var tokenType: String
+}
+
+struct MemoBox: Codable { var memo: MemoDTO }
+struct MemoList: Codable { var memos: [MemoDTO] }
+struct MessageList: Codable { var messages: [MessageDTO] }
+struct TaskList: Codable { var tasks: [TaskDTO] }
+struct StopBox: Codable { var accepted: Bool; var task: TaskDTO? }
+struct ChatBox: Codable { var accepted: Bool }
+struct ApiError: Codable { var error: String; var message: String }
+
+enum LotClientError: LocalizedError {
+    case badURL
+    case http(Int, String)
+    var errorDescription: String? {
+        switch self {
+        case .badURL: return "电脑地址无法解析"
+        case .http(_, let message): return message
+        }
+    }
+}
+
+struct LotClient {
+    var base: URL
+    var token: String?
+
+    func get<T: Decodable>(_ path: String) async throws -> T {
+        try await send(path, method: "GET", body: nil)
+    }
+
+    func post<T: Decodable>(_ path: String, body: [String: Any]) async throws -> T {
+        try await send(path, method: "POST", body: body)
+    }
+
+    private func send<T: Decodable>(_ path: String, method: String, body: [String: Any]?) async throws -> T {
+        guard let url = URL(string: path, relativeTo: base) else { throw LotClientError.badURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 20
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        if !(200..<300).contains(status) {
+            let message = (try? JSONDecoder().decode(ApiError.self, from: data).message) ?? "电脑拒绝了请求（\(status)）"
+            throw LotClientError.http(status, message)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}

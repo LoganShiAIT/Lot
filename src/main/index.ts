@@ -1,17 +1,25 @@
-// Lot 主进程 v2：窗口(关窗驻留) + 托盘 + 系统通知(W-08) + IPC + 模块装配(W-03~W-07)
+// Lot 主进程：窗口(关窗驻留) + 托盘 + 系统通知 + 手机控制（默认关闭）
 import { app, BrowserWindow, Tray, Menu, Notification, nativeImage, ipcMain } from 'electron'
 import { join } from 'node:path'
 import { Agent } from './agent'
-import { LotStore, type Task } from './store/store'
+import { LotStore, mergeSettings, type Settings, type Task } from './store/store'
 import { CodexManager } from './codex/manager'
 import { CodexAppServer } from './codex/appServer'
 import { trayIconPng } from './utils/icon'
+import { pairHostForDisplay, quitWhenLastWindowCloses, remoteBindHost, usesMacAppMenu } from './platform'
+import { ControlServer } from './remote/controlServer'
+
+if (process.env.LOT_USER_DATA) {
+  app.setPath('userData', process.env.LOT_USER_DATA)
+}
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let store: LotStore
 let agent: Agent
 let codex: CodexManager
+let control: ControlServer | null = null
+let remoteError = ''
 let isQuitting = false
 
 function showWindow(): void {
@@ -21,13 +29,61 @@ function showWindow(): void {
   mainWindow.focus()
 }
 
+function installMacMenu(): void {
+  if (!usesMacAppMenu()) return
+  const template: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        { label: '设置', accelerator: 'Command+,', click: () => openUi('settings') },
+        { label: '手机控制', accelerator: 'Command+Shift+P', click: () => openUi('phone') },
+        { type: 'separator' },
+        { role: 'quit' }
+      ]
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' }
+      ]
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { label: '显示主窗口', accelerator: 'Command+1', click: () => showWindow() },
+        { role: 'minimize' },
+        { role: 'zoom' },
+        { type: 'separator' },
+        { role: 'front' }
+      ]
+    }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+function openUi(target: 'settings' | 'phone'): void {
+  showWindow()
+  send('ui:open', target)
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
-    width: 1040,
+    width: 1120,
     height: 760,
-    minWidth: 720,
-    minHeight: 520,
+    minWidth: 860,
+    minHeight: 560,
     title: 'Lot',
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 14 } }
+      : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -53,7 +109,9 @@ function createWindow(): void {
 }
 
 function createTray(): void {
-  tray = new Tray(nativeImage.createFromBuffer(trayIconPng()))
+  const image = nativeImage.createFromBuffer(trayIconPng())
+  if (process.platform === 'darwin') image.setTemplateImage(true)
+  tray = new Tray(image)
   tray.setToolTip('Lot')
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -92,7 +150,101 @@ function send(channel: string, ...args: unknown[]): void {
   mainWindow?.webContents.send(channel, ...args)
 }
 
+function remoteSnapshot() {
+  const remote = store.getSettings().remote!
+  return {
+    running: control !== null,
+    host: control?.host ?? remoteBindHost(remote.allowLan),
+    port: control?.listeningPort() ?? remote.port,
+    displayHost: pairHostForDisplay(remote.allowLan),
+    enabled: remote.enabled,
+    allowLan: remote.allowLan,
+    allowPhoneChat: remote.allowPhoneChat,
+    allowPhoneDelegate: remote.allowPhoneDelegate,
+    pair: control?.currentPairCode() ?? null,
+    devices: store.listDeviceSummaries(),
+    error: remoteError
+  }
+}
+
+async function applyRemote() {
+  if (control) {
+    await control.stop()
+    control = null
+  }
+  remoteError = ''
+  const remote = store.getSettings().remote!
+  if (!remote.enabled) return remoteSnapshot()
+  const server = new ControlServer({
+    store,
+    host: remoteBindHost(remote.allowLan),
+    port: remote.port,
+    allowPhoneChat: remote.allowPhoneChat,
+    allowPhoneDelegate: remote.allowPhoneDelegate,
+    version: app.getVersion(),
+    onChat: (text) => runChat(text, { allowDelegate: remote.allowPhoneDelegate, source: 'phone' }),
+    onStopTask: async (id) => {
+      const task = store.getTask(id)
+      if (!task) throw new Error('任务不存在')
+      if (!task.thread_id || !task.turn_id) {
+        const updated = store.updateTask(id, { status: 'stopped' })
+        if (updated) send('task:update', updated)
+        return
+      }
+      await codex.stop(id)
+    }
+  })
+  try {
+    await server.start()
+    control = server
+  } catch (err) {
+    remoteError = err instanceof Error ? err.message : String(err)
+  }
+  return remoteSnapshot()
+}
+
+function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop' | 'phone' }): Promise<void> {
+  return (async () => {
+    try {
+      await agent.chat(
+        text,
+        (ev) => {
+          if (ev.type === 'delta') send('chat:delta', ev.text)
+          else if (ev.type === 'tool_start') send('chat:tool', { phase: 'start', ...ev })
+          else if (ev.type === 'tool_result') send('chat:tool', { phase: 'result', ...ev })
+          else if (ev.type === 'task_card') send('task:update', ev.task)
+        },
+        (instruction, cwd) => {
+          const task = store.createTask({
+            conversation_id: 'default',
+            kind: 'codex',
+            title: instruction.slice(0, 60),
+            instruction,
+            cwd
+          })
+          void codex.startTask(task).catch((err: Error) => {
+            const updated = store.updateTask(task.id, { status: 'failed', error: err.message })
+            if (updated) send('task:update', updated)
+          })
+          return task
+        },
+        opts
+      )
+      send('chat:done')
+      send('memo:update', store.listMemos())
+    } catch (err) {
+      send('chat:error', String(err))
+      throw err
+    }
+  })()
+}
+
 function registerIpc(): void {
+  ipcMain.handle('app:info', () => ({
+    platform: process.platform,
+    version: app.getVersion(),
+    macMenu: usesMacAppMenu()
+  }))
   ipcMain.handle('chat:history', () => agent.getHistory())
   ipcMain.handle('task:list', () => store.listTasks())
   ipcMain.handle('settings:get', () => {
@@ -100,13 +252,22 @@ function registerIpc(): void {
     if (settings.model?.apiKey) settings.model.apiKey = '********'
     return settings
   })
-  ipcMain.handle('settings:save', (_e, settings) => {
-    const prev = store.getSettings()
-    if (settings.model?.apiKey === '********' && prev.model?.apiKey) {
-      settings.model.apiKey = prev.model.apiKey
-    }
-    store.saveSettings(settings)
+  ipcMain.handle('settings:save', (_e, patch: Partial<Settings>) => {
+    store.saveSettings(mergeSettings(store.getSettings(), patch ?? {}))
     return true
+  })
+  ipcMain.handle('remote:status', () => remoteSnapshot())
+  ipcMain.handle('remote:configure', async (_e, patch: Settings['remote']) => {
+    store.saveSettings(mergeSettings(store.getSettings(), { remote: patch }))
+    return applyRemote()
+  })
+  ipcMain.handle('remote:issueCode', () => {
+    if (!control) return { ok: false, detail: '请先启用手机控制', status: remoteSnapshot() }
+    return { ok: true, pair: control.issuePairCode(), status: remoteSnapshot() }
+  })
+  ipcMain.handle('remote:revoke', (_e, id: string) => {
+    const ok = store.revokeDevice(id)
+    return { ok, status: remoteSnapshot() }
   })
   ipcMain.handle('model:configured', () => agent.getModelConfig() !== null)
   ipcMain.handle('codex:probe', async () => {
@@ -159,6 +320,11 @@ function registerIpc(): void {
     send('memo:update', store.listMemos())
     return m
   })
+  ipcMain.handle('memo:reopen', (_e, id: string) => {
+    const m = store.reopenMemo(id)
+    send('memo:update', store.listMemos())
+    return m
+  })
   ipcMain.handle('memo:delete', (_e, id: string) => {
     const ok = store.deleteMemo(id)
     send('memo:update', store.listMemos())
@@ -166,41 +332,11 @@ function registerIpc(): void {
   })
 
   ipcMain.on('chat:send', (_e, text: string) => {
-    void (async () => {
-      try {
-        await agent.chat(
-          text,
-          (ev) => {
-            if (ev.type === 'delta') send('chat:delta', ev.text)
-            else if (ev.type === 'tool_start') send('chat:tool', { phase: 'start', ...ev })
-            else if (ev.type === 'tool_result') send('chat:tool', { phase: 'result', ...ev })
-            else if (ev.type === 'task_card') send('task:update', ev.task)
-          },
-          (instruction, cwd) => {
-            const task = store.createTask({
-              conversation_id: 'default',
-              kind: 'codex',
-              title: instruction.slice(0, 60),
-              instruction,
-              cwd
-            })
-            void codex.startTask(task).catch(async (err: Error) => {
-              const updated = store.updateTask(task.id, { status: 'failed', error: err.message })
-              if (updated) send('task:update', updated)
-            })
-            return task
-          }
-        )
-        send('chat:done')
-        send('memo:update', store.listMemos())
-      } catch (err) {
-        send('chat:error', String(err))
-      }
-    })()
+    void runChat(text, { allowDelegate: true, source: 'desktop' }).catch(() => undefined)
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   store = new LotStore(app.getPath('userData'))
   agent = new Agent(store)
   codex = new CodexManager(store)
@@ -214,6 +350,8 @@ app.whenReady().then(() => {
     new Notification({ title: 'Lot', body: `${resumed} 个上次运行中的任务标记为待核对` }).show()
   }
   registerIpc()
+  installMacMenu()
+  await applyRemote()
   createWindow()
   createTray()
   // W-11：到期备忘检查（应用运行期间，每分钟一次，只提醒一次）
@@ -230,8 +368,10 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  void control?.stop()
 })
 
 app.on('window-all-closed', () => {
-  // 托盘常驻（W-08）：关窗后任务继续（存在监听器即不自动退出）
+  // 托盘驻留：Mac 与 Windows 关窗都不退出，已接受的任务仍由主进程持有。
+  if (quitWhenLastWindowCloses(process.platform)) app.quit()
 })

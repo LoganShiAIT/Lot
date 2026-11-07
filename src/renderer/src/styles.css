@@ -9,6 +9,11 @@ body {
 }
 
 .app { display: flex; flex-direction: column; height: 100%; }
+.app.platform-darwin .header { padding-left: 84px; -webkit-app-region: drag; }
+.app.platform-darwin .header button,
+.app.platform-darwin .header .actions { -webkit-app-region: no-drag; }
+
+.workspace { flex: 1; display: flex; min-height: 0; }
 
 .header {
   display: flex; align-items: center; justify-content: space-between;
@@ -118,3 +123,68 @@ button.ghost { background: #1d242c; color: #c7d1da; }
 .memo-row.overdue .memo-content { color: #e0a93e; }
 .memo-row.done .memo-content { color: #6d7a86; text-decoration: line-through; }
 .memo-done-list { border-top: 1px dashed #26303a; padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+
+button.texty { background: transparent; color: #8b7660; padding: 4px 6px; }
+button.slim { padding: 4px 10px; }
+button.chip { background: transparent; color: #6d5c4a; border: 1px solid #e2d3c0; border-radius: 999px; }
+button.chip.on { background: #2b2118; color: #f6efe4; border-color: #2b2118; }
+
+.memo-rail {
+  width: 332px; flex: none; display: flex; flex-direction: column; gap: 10px;
+  padding: 16px 14px; background: #f3ecdf; color: #2b2118;
+  border-right: 1px solid #e2d3c0; overflow: hidden;
+}
+.rail-head, .memo-card-top, .memo-card-actions, .capture-row, .phone-actions, .devices li {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.rail-kicker { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #8b7660; }
+.memo-rail h2, .phone-copy h2 { font-size: 18px; font-weight: 620; letter-spacing: -0.02em; }
+.capture textarea, .search, .capture input {
+  width: 100%; border: 1px solid #e2d3c0; background: #fffaf3; color: #2b2118;
+  border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 13px; outline: none;
+}
+.capture { display: flex; flex-direction: column; gap: 8px; }
+.capture-row label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #8b7660; flex: 1; }
+.capture-row input { color-scheme: light; }
+.search { margin: 0; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.memo-list { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.memo-card { background: #fffaf3; border-radius: 12px; padding: 10px 12px; border: 1px solid #eadfce; }
+.memo-card.overdue { border-color: #e2b2a4; }
+.memo-card p { font-family: 'Iowan Old Style', Palatino, 'Songti SC', serif; font-size: 15px; line-height: 1.45; margin: 8px 0; }
+.memo-card.done p { color: #8b7660; text-decoration: line-through; }
+.due-pill, .src, .from-phone {
+  font-size: 11px; border-radius: 999px; padding: 2px 8px; background: #efe4d4; color: #6d5c4a;
+}
+.due-pill.overdue { background: #f3d2c8; color: #8c3a2f; }
+.due-pill.today { background: #f6e2b8; color: #7a5b12; }
+.memo-empty { font-size: 12px; color: #8b7660; }
+.from-phone { display: inline-block; margin-right: 6px; background: #d9ecf2; color: #1f4e5f; }
+
+.task-strip {
+  display: flex; gap: 8px; overflow-x: auto; padding: 8px 16px;
+  background: #182027; border-bottom: 1px solid #1f262e;
+}
+.strip-card { display: flex; align-items: center; gap: 8px; background: #10161c; border-radius: 999px; padding: 4px 10px; }
+.strip-title { font-size: 12px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.phone-panel {
+  display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px 18px;
+  padding: 14px 16px; background: #132027; border-bottom: 1px solid #1f262e;
+}
+.phone-copy { grid-column: 1 / -1; }
+.phone-copy h2 { margin: 2px 0 6px; }
+.phone-copy p, .phone-status, .devices { font-size: 12px; color: #b7c6ce; line-height: 1.5; }
+.phone-panel .check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.phone-status, .phone-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.pair-code { display: flex; flex-direction: column; gap: 2px; background: #0d1116; border-radius: 12px; padding: 10px 12px; }
+.pair-code strong { font-size: 28px; letter-spacing: 0.18em; color: #f3ecdf; }
+.pair-code em { font-style: normal; color: #8aa0ab; font-size: 12px; }
+.devices { list-style: none; grid-column: 1 / -1; }
+.devices li { padding: 4px 0; border-top: 1px solid #23404a; }
+
+@media (max-width: 860px) {
+  .workspace { flex-direction: column; }
+  .memo-rail { width: auto; max-height: 46%; border-right: none; border-bottom: 1px solid #e2d3c0; }
+  .phone-panel { grid-template-columns: 1fr; }
+}

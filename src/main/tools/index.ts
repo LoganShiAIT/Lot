@@ -166,9 +166,3 @@ export function executeTool(name: string, argsJson: string, ctx: ToolContext): T
     return { ok: false, output: `工具执行失败：${(err as Error).message}` }
   }
 }
-
-const this_ = {
-  fmtMemo(m: { id: string; content: string; due_at?: string; status: string }): string {
-    return `[${m.status === 'done' ? '已完成' : '未完成'}] ${m.id} ${m.content}${m.due_at ? `（到期 ${m.due_at}）` : ''}`
-  }
-}

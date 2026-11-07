@@ -40,11 +40,22 @@ const api = {
   listMemos: (): Promise<unknown[]> => ipcRenderer.invoke('memo:list'),
   addMemo: (content: string, dueAt?: string): Promise<unknown> => ipcRenderer.invoke('memo:add', content, dueAt),
   completeMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:complete', id),
+  reopenMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:reopen', id),
   deleteMemo: (id: string): Promise<boolean> => ipcRenderer.invoke('memo:delete', id),
   onMemoUpdate: (cb: (memos: unknown[]) => void): (() => void) => {
     const listener = (_e: unknown, memos: unknown[]) => cb(memos)
     ipcRenderer.on('memo:update', listener)
     return () => ipcRenderer.removeListener('memo:update', listener)
+  },
+  getAppInfo: (): Promise<unknown> => ipcRenderer.invoke('app:info'),
+  remoteStatus: (): Promise<unknown> => ipcRenderer.invoke('remote:status'),
+  configureRemote: (patch: unknown): Promise<unknown> => ipcRenderer.invoke('remote:configure', patch),
+  issuePairCode: (): Promise<unknown> => ipcRenderer.invoke('remote:issueCode'),
+  revokeDevice: (id: string): Promise<unknown> => ipcRenderer.invoke('remote:revoke', id),
+  onUiOpen: (cb: (target: string) => void): (() => void) => {
+    const listener = (_e: unknown, target: string) => cb(target)
+    ipcRenderer.on('ui:open', listener)
+    return () => ipcRenderer.removeListener('ui:open', listener)
   }
 }
 

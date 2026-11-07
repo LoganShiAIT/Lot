@@ -1,0 +1,141 @@
+import { useMemo, useState } from 'react'
+import type { Memo } from './types'
+
+type Filter = 'open' | 'overdue' | 'done'
+type DueKind = 'none' | 'overdue' | 'today' | 'upcoming'
+
+function dueKind(iso?: string): DueKind {
+  if (!iso) return 'none'
+  const time = Date.parse(iso)
+  if (Number.isNaN(time)) return 'none'
+  if (time < Date.now()) return 'overdue'
+  const due = new Date(time)
+  const now = new Date()
+  if (due.getFullYear() === now.getFullYear() && due.getMonth() === now.getMonth() && due.getDate() === now.getDate()) return 'today'
+  return 'upcoming'
+}
+
+function dueLabel(iso: string | undefined, kind: DueKind): string {
+  if (!iso || kind === 'none') return '无到期'
+  const text = new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  if (kind === 'overdue') return `逾期 ${text}`
+  if (kind === 'today') return `今天 ${text}`
+  return text
+}
+
+const SOURCE: Record<string, string> = { chat: '对话', manual: '手记', phone: '手机' }
+
+export function MemoRail({ memos, onCollapse }: { memos: Memo[]; onCollapse: () => void }) {
+  const [text, setText] = useState('')
+  const [due, setDue] = useState('')
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('open')
+
+  const counts = useMemo(() => {
+    const active = memos.filter((m) => m.status === 'active')
+    return {
+      open: active.length,
+      overdue: active.filter((m) => dueKind(m.due_at) === 'overdue').length,
+      done: memos.filter((m) => m.status === 'done').length
+    }
+  }, [memos])
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const rank: Record<DueKind, number> = { overdue: 0, today: 1, upcoming: 2, none: 3 }
+    return memos
+      .filter((m) => {
+        if (filter === 'done') return m.status === 'done'
+        if (m.status !== 'active') return false
+        if (filter === 'overdue') return dueKind(m.due_at) === 'overdue'
+        return true
+      })
+      .filter((m) => !q || m.content.toLowerCase().includes(q))
+      .sort((a, b) => {
+        if (filter === 'done') return Date.parse(b.created_at) - Date.parse(a.created_at)
+        const byDue = rank[dueKind(a.due_at)] - rank[dueKind(b.due_at)]
+        if (byDue !== 0) return byDue
+        return Date.parse(a.due_at || a.created_at) - Date.parse(b.due_at || b.created_at)
+      })
+  }, [memos, filter, query])
+
+  const add = (): void => {
+    const content = text.trim()
+    if (!content) return
+    void window.lot.addMemo(content, due ? new Date(due).toISOString() : undefined)
+    setText('')
+    setDue('')
+  }
+
+  return (
+    <aside className="memo-rail">
+      <div className="rail-head">
+        <div>
+          <div className="rail-kicker">备忘</div>
+          <h2>还没做完的事</h2>
+        </div>
+        <button className="texty" onClick={onCollapse}>收起</button>
+      </div>
+      <form
+        className="capture"
+        onSubmit={(e) => {
+          e.preventDefault()
+          add()
+        }}
+      >
+        <textarea
+          value={text}
+          rows={2}
+          placeholder="直接写下来，不必先去对话里说「记一下」"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault()
+              add()
+            }
+          }}
+        />
+        <div className="capture-row">
+          <label>
+            到期
+            <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} />
+          </label>
+          <button className="primary" type="submit" disabled={!text.trim()}>记下</button>
+        </div>
+      </form>
+      <input className="search" value={query} placeholder="搜索备忘" onChange={(e) => setQuery(e.target.value)} />
+      <div className="filters">
+        {([
+          ['open', `未完成 ${counts.open}`],
+          ['overdue', `逾期 ${counts.overdue}`],
+          ['done', `已完成 ${counts.done}`]
+        ] as [Filter, string][]).map(([key, label]) => (
+          <button key={key} className={filter === key ? 'chip on' : 'chip'} onClick={() => setFilter(key)}>{label}</button>
+        ))}
+      </div>
+      <div className="memo-list">
+        {visible.length === 0 && <div className="memo-empty">{query ? '没有匹配的备忘' : filter === 'done' ? '还没有已完成的备忘' : '空白。上面写一句就会留在这里。'}</div>}
+        {visible.map((m) => {
+          const kind = dueKind(m.due_at)
+          return (
+            <article key={m.id} className={`memo-card ${m.status} ${kind}`}>
+              <div className="memo-card-top">
+                <span className={`due-pill ${kind}`}>{dueLabel(m.due_at, kind)}</span>
+                <span className="src">{SOURCE[m.source ?? 'manual'] ?? '手记'}</span>
+              </div>
+              <p>{m.content}</p>
+              <div className="memo-card-actions">
+                {m.status === 'active' ? (
+                  <button className="primary slim" onClick={() => void window.lot.completeMemo(m.id)}>完成</button>
+                ) : (
+                  <button className="ghost slim" onClick={() => void window.lot.reopenMemo(m.id)}>撤销</button>
+                )}
+                <button className="texty" onClick={() => void window.lot.deleteMemo(m.id)}>删除</button>
+              </div>
+            </article>
+          )
+        })}
+      </div>
+    </aside>
+  )
+}

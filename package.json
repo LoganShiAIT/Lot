@@ -1,7 +1,7 @@
 {
   "name": "lot",
   "productName": "Lot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Lot — 个人 Agent 桌面端（macOS + Windows 双端）",
   "main": "out/main/index.js",
   "private": true,
@@ -10,6 +10,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/main/store/store.test.ts src/main/platform.test.ts src/main/agent/intent.test.ts src/main/remote/controlServer.test.ts",
     "verify:codex": "tsx scripts/verify-codex.ts"
   },
   "dependencies": {
