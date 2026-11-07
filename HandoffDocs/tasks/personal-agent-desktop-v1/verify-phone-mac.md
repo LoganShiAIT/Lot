@@ -34,11 +34,11 @@ npm run dev
 4. 生成配对码，在手机上输入。大约 5 分钟，用一次。
 5. Windows 若弹出防火墙，允许当前网络上的 Node / Electron。没有安装包；`npm run build` 之后用 `npx electron .` 打开的是同一程序。
 
-iPhone 工程要用 Xcode 26 构建。本仓库的 Linux 环境没有 Xcode，也没有编译它。先列出模拟器再选一个 iOS 26 目标：
+iPhone 工程要用带 iOS 26 SDK 的 Xcode 26 构建。GitHub 文档里的标准托管标签是 `macos-26`；该镜像说明（macos-26-arm64）列出默认 Xcode 26.6，以及 iOS 26.5 模拟器 iPhone 17。`.github/workflows/verify.yml` 只在 pull_request 上跑这一次：桌面 `npm test` / `typecheck` / `build`，`ios/LotLogic` 的 `swift test`，以及无签名的 `xcodebuild`。没有在 Linux 上编译 Swift。本机手动命令：
 
 ```bash
-xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -showdestinations
-xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destination 'platform=iOS Simulator,OS=26.0,name=iPhone 16' -configuration Debug CODE_SIGNING_ALLOWED=NO build
+cd ios/LotLogic && swift test
+xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destination 'platform=iOS Simulator,OS=26.5,name=iPhone 17' -configuration Debug CODE_SIGNING_ALLOWED=NO build
 ```
 
 真机需要自己的 Development Team，并允许签名。工程里为了模拟器原型关闭了签名。

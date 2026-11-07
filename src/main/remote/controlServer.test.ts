@@ -343,6 +343,8 @@ test('备忘重复提交不新增，关联发送不自动完成，聊天失败�
   await server.start()
   try {
     const port = server.listeningPort()
+    const anon = await call(port, '/v1/memos', { method: 'POST', body: { content: '未授权', clientKey: 'memo-key-01' } })
+    assert.equal(anon.status, 401)
     const token = String((await call(port, '/v1/pair', { method: 'POST', body: { code: server.issuePairCode().code } })).json?.token)
     const badKey = await call(port, '/v1/memos', { method: 'POST', token, body: { content: '坏钥匙', clientKey: '!!!' } })
     assert.equal(badKey.status, 400)

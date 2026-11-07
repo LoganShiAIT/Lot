@@ -1,11 +1,5 @@
 import Foundation
-
-enum Reach: Equatable {
-    case unknown
-    case refreshing
-    case synced
-    case offline
-}
+import LotLogic
 
 func isUnreachable(_ error: Error) -> Bool {
     let code: URLError.Code
@@ -39,6 +33,9 @@ final class Session: ObservableObject {
     @Published var busy = false
     @Published var reach: Reach = .unknown
     @Published var hasSyncedOnce = false
+    @Published var syncedAt: Date?
+    private var reconnectSuppressed = false
+    private var refreshFlight: Task<Void, Never>?
     @Published var taskNotes: [String: String] = [:]
     @Published var composeDraft = ""
     @Published var pendingMemoId: String?
@@ -56,22 +53,34 @@ final class Session: ObservableObject {
             token = saved
             mode = .live
         }
+        composeDraft = defaults.string(forKey: "lot.composeDraft") ?? ""
+        pendingMemoId = defaults.string(forKey: "lot.pendingMemoId")
     }
 
     var isDemo: Bool { mode == .demo }
 
     var linkSummary: String {
-        if isDemo { return "演示 · 没有连接电脑 · 不会发送请求" }
-        switch reach {
-        case .refreshing:
-            return "正在读取 \(host.isEmpty ? "电脑" : host)…"
-        case .synced:
-            return "已连接 \(host) · 未加密 · 只连这台电脑"
-        case .offline:
-            return hasSyncedOnce ? "连不上电脑。列表仍是上次读到的内容。" : "连不上电脑，还没有读到内容。"
-        case .unknown:
-            return "还没有确认和电脑的连接"
-        }
+        presentLink(
+            isDemo: isDemo,
+            reach: reach,
+            host: host,
+            hasSnapshot: hasSyncedOnce,
+            syncedAt: syncedAt,
+            timeZone: .current
+        ).text
+    }
+
+    func updateDraft(_ text: String) {
+        composeDraft = text
+        defaults.set(text, forKey: "lot.composeDraft")
+    }
+
+    func shouldRefreshOnForeground() -> Bool {
+        LotLogic.shouldRefreshOnForeground(
+            modeIsLive: mode == .live,
+            reconnectSuppressed: reconnectSuppressed,
+            alreadyRefreshing: refreshFlight != nil || reach == .refreshing
+        )
     }
 
     func enterDemo() {
@@ -101,6 +110,7 @@ final class Session: ObservableObject {
     }
 
     func pair() async {
+        reconnectSuppressed = false
         banner = nil
         guard let client = makeClient(includeToken: false) else { return }
         busy = true
@@ -129,6 +139,22 @@ final class Session: ObservableObject {
             banner = "演示模式没有连接电脑，下拉也不会同步。"
             return
         }
+        if reconnectSuppressed || mode != .live {
+            return
+        }
+        if let flight = refreshFlight {
+            await flight.value
+            return
+        }
+        let flight = Task { @MainActor in
+            await self.performRefresh()
+        }
+        refreshFlight = flight
+        await flight.value
+        refreshFlight = nil
+    }
+
+    private func performRefresh() async {
         guard mode == .live, let client = makeClient(includeToken: true) else { return }
         let previous = reach
         reach = .refreshing
@@ -146,6 +172,7 @@ final class Session: ObservableObject {
             }
             banner = nil
             hasSyncedOnce = true
+            syncedAt = Date()
             reach = .synced
         } catch {
             noteFailure(error, previous: previous)
@@ -154,7 +181,9 @@ final class Session: ObservableObject {
 
     func stageMemo(_ memo: MemoDTO) {
         composeDraft = memo.content
+        defaults.set(memo.content, forKey: "lot.composeDraft")
         pendingMemoId = memo.id
+        defaults.set(memo.id, forKey: "lot.pendingMemoId")
         phoneTab = 1
         banner = "已放进对话输入框。点发送才会送出，现在不会执行，也不会把备忘标成完成。"
     }
@@ -210,6 +239,7 @@ final class Session: ObservableObject {
             messages.append(MessageDTO(id: messages.count + 1, role: "user", content: trimmed, source: "phone", createdAt: ""))
             messages.append(MessageDTO(id: messages.count + 1, role: "assistant", content: "演示模式不会调用模型，也不会在电脑上执行。", source: "desktop", createdAt: ""))
             pendingMemoId = nil
+            defaults.removeObject(forKey: "lot.pendingMemoId")
             return true
         }
         guard let client = makeClient(includeToken: true) else { return false }
@@ -219,6 +249,7 @@ final class Session: ObservableObject {
             if let memoId { body["memoId"] = memoId }
             let _: ChatBox = try await client.post("/v1/chat", body: body)
             pendingMemoId = nil
+            defaults.removeObject(forKey: "lot.pendingMemoId")
             markReached()
             await refresh()
             return true
@@ -258,6 +289,7 @@ final class Session: ObservableObject {
     private func noteFailure(_ error: Error, previous: Reach) {
         if case LotClientError.http(let status, let message) = error {
             if status == 401 {
+                reconnectSuppressed = true
                 disconnect()
                 banner = message.isEmpty ? "电脑已拒绝这台手机，请重新配对。" : message
                 return

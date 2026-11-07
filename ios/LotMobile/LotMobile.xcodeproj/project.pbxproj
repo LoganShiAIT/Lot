@@ -12,6 +12,7 @@
 		BA000000000000000000000004 /* SessionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000005 /* SessionModel.swift */; };
 		BA000000000000000000000005 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000006 /* RootView.swift */; };
 		BA000000000000000000000006 /* LotGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000008 /* LotGlass.swift */; };
+		FR000000000000000000000001 /* LotLogic in Frameworks */ = {isa = PBXBuildFile; productRef = PD000000000000000000000001 /* LotLogic */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +31,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FR000000000000000000000001 /* LotLogic in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -82,6 +84,9 @@
 			dependencies = (
 			);
 			name = LotMobile;
+			packageProductDependencies = (
+				PD000000000000000000000001 /* LotLogic */,
+			);
 			productName = Lot;
 			productReference = AA000000000000000000000001 /* Lot.app */;
 			productType = "com.apple.product-type.application";
@@ -110,6 +115,9 @@
 				"zh-Hans",
 			);
 			mainGroup = GR000000000000000000000001;
+			packageReferences = (
+				LP000000000000000000000001 /* XCLocalSwiftPackageReference "../LotLogic" */,
+			);
 			productRefGroup = GR000000000000000000000003 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -144,6 +152,21 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		LP000000000000000000000001 /* XCLocalSwiftPackageReference "../LotLogic" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../LotLogic;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		PD000000000000000000000001 /* LotLogic */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = LP000000000000000000000001 /* XCLocalSwiftPackageReference "../LotLogic" */;
+			productName = LotLogic;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin XCBuildConfiguration section */
 		BC000000000000000000000001 /* Debug */ = {

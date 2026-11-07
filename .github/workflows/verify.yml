@@ -1,0 +1,36 @@
+name: verify
+
+# One pull_request run. macos-26 is the standard GitHub-hosted label whose
+# image readme lists Xcode 26.6 as the default and an iOS 26.5 simulator.
+# https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+# https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md
+on:
+  pull_request:
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+      - run: swift test
+        working-directory: ios/LotLogic
+      - name: Build LotMobile with the iOS 26 SDK
+        run: |
+          xcodebuild -version
+          xcode-select -p
+          xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destination 'platform=iOS Simulator,OS=26.5,name=iPhone 17' -configuration Debug CODE_SIGNING_ALLOWED=NO build

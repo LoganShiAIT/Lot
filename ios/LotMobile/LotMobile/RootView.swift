@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var session: Session
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -13,7 +14,11 @@ struct RootView: View {
         }
         .tint(LotColor.ink)
         .task {
-            if session.mode == .live { await session.refresh() }
+            if session.shouldRefreshOnForeground() { await session.refresh() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, session.shouldRefreshOnForeground() else { return }
+            Task { await session.refresh() }
         }
     }
 }
@@ -236,7 +241,10 @@ struct ConversationPhoneView: View {
                         .padding(.top, 8)
                 }
                 HStack {
-                    TextField(session.isDemo ? "演示不会发到电脑" : (session.status?.allowPhoneChat == false ? "发消息未授权" : "发到主对话"), text: $session.composeDraft)
+                    TextField(session.isDemo ? "演示不会发到电脑" : (session.status?.allowPhoneChat == false ? "发消息未授权" : "发到主对话"), text: Binding(
+                        get: { session.composeDraft },
+                        set: { session.updateDraft($0) }
+                    ))
                         .textFieldStyle(.roundedBorder)
                     Button("发送") {
                         Task {

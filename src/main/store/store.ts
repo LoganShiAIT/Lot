@@ -288,7 +288,7 @@ export class LotStore {
     return this.db.memos.find((m) => m.id === id) ?? null
   }
 
-  /** 同一个 client_key 只创建一次。旧备忘没有这个字段，不受影响。 */
+  /** 同一个 client_key 只创建一次，且不会改写已有内容。它不是登录凭据。旧备忘没有这个字段，不受影响。 */
   addMemo(content: string, opts: { due_at?: string; source: Memo['source']; clientKey?: string } = { source: 'manual' }): Memo {
     const clientKey = opts.clientKey?.trim()
     if (clientKey) {

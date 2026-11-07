@@ -64,6 +64,10 @@ test('同一个 clientKey 不会重复创建备忘，关联只来自真实消息
   assert.equal(again.id, first.id)
   assert.equal(store.listMemos().length, 1)
   assert.equal(again.content, '买菜')
+  const other = store.addMemo('另一件', { source: 'manual' })
+  const plain = store.addMemo('没有钥匙', { source: 'manual' })
+  assert.notEqual(other.id, plain.id)
+  assert.equal(store.listMemos().length, 3)
   store.addMessage('default', 'user', '帮我看看买菜', { memo_id: first.id })
   const task = store.createTask({
     conversation_id: 'default',
