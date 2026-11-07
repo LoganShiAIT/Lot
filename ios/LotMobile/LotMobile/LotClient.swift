@@ -49,7 +49,12 @@ struct MemoBox: Codable { var memo: MemoDTO }
 struct MemoList: Codable { var memos: [MemoDTO] }
 struct MessageList: Codable { var messages: [MessageDTO] }
 struct TaskList: Codable { var tasks: [TaskDTO] }
-struct StopBox: Codable { var accepted: Bool; var task: TaskDTO? }
+struct StopBox: Codable {
+    var accepted: Bool
+    var confirmed: Bool?
+    var message: String?
+    var task: TaskDTO?
+}
 struct ChatBox: Codable { var accepted: Bool }
 struct ApiError: Codable { var error: String; var message: String }
 

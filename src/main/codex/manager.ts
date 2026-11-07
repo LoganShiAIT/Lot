@@ -105,14 +105,14 @@ export class CodexManager {
     if (updated) this.emit(updated)
   }
 
-  /** 请求停止（turn/interrupt）；终态以 turn/completed status=interrupted 为准 */
+  /** 请求停止（turn/interrupt）。终态只由 turn/completed 的 interrupted 写入，不在点击时改成已停止。 */
   async stop(taskId: string): Promise<void> {
     const task = this.store.getTask(taskId)
     if (!task?.thread_id || !task.turn_id) throw new Error('任务没有可停止的 turn')
     await this.server.request('turn/interrupt', { threadId: task.thread_id, turnId: task.turn_id })
     this.store.addTaskEvent(taskId, 'turn/interrupt', {})
-    const updated = this.store.updateTask(taskId, { status: 'stopped' })
-    if (updated) this.emit(updated)
+    const current = this.store.getTask(taskId)
+    if (current) this.emit(current)
   }
 
   /** 停止 app-server（应用退出或测试收尾） */

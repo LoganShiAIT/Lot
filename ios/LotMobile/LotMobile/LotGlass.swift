@@ -34,20 +34,12 @@ extension View {
 
 struct LotFormChrome: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.scrollContentBackground(.hidden).background(LotColor.paper)
-        }
+        content.scrollContentBackground(.hidden).background(LotColor.paper)
     }
 }
 
 struct LotPageFill: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.background(LotColor.paper)
-        }
+        content.background(LotColor.paper)
     }
 }

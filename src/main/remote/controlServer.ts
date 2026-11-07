@@ -180,9 +180,11 @@ export class ControlServer {
         const task = this.deps.store.getTask(stop[1])
         if (!task) return json(res, 404, { error: 'not_found', message: '没有这个任务' })
         if (!this.deps.onStopTask) return json(res, 503, { error: 'unavailable', message: '电脑端暂时不能停止任务' })
+        const before = task.status
         await this.deps.onStopTask(task.id)
         const updated = this.deps.store.getTask(task.id)
-        return json(res, 202, { accepted: true, task: updated ? taskDto(updated) : null })
+        const receipt = stopReceipt(before, updated?.status)
+        return json(res, 202, { accepted: true, confirmed: receipt.confirmed, message: receipt.message, task: updated ? taskDto(updated) : null })
       }
 
       if (path === '/v1/chat' && method === 'POST') {
@@ -284,6 +286,23 @@ export class ControlServer {
       due = body.dueAt
     }
     return { memo: memoDto(this.deps.store.addMemo(content.slice(0, 500), { due_at: due, source: 'phone' })) }
+  }
+}
+
+/** 停止回执只描述电脑上已经写下的状态。执行中的任务在回执到来前不能叫已停止。 */
+export function stopReceipt(before: string, after: string | undefined): { confirmed: boolean; message: string } {
+  if (after === 'stopped' && (before === 'queued' || before === 'pending_check')) {
+    return { confirmed: true, message: '电脑确认这个任务还没有在执行端跑起来，已标为停止。' }
+  }
+  if (after === 'stopped') {
+    return { confirmed: true, message: '电脑确认任务已停止。已经写下的修改还在，不会自动撤销。' }
+  }
+  if (after === 'failed') {
+    return { confirmed: true, message: '电脑确认任务失败。已经写下的修改还在，不会自动撤销。' }
+  }
+  return {
+    confirmed: false,
+    message: '停止请求已送到电脑，现在仍是原来的状态。请等电脑回报停止、失败或待核对。已经写下的修改不会撤销。'
   }
 }
 

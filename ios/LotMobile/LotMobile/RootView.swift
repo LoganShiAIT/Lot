@@ -130,8 +130,11 @@ struct MemoPhoneView: View {
                     TextField("写一条备忘", text: $draft)
                     Button("记下") {
                         let text = draft
-                        draft = ""
-                        Task { await session.addMemo(content: text, dueAt: nil) }
+                        Task {
+                            if await session.addMemo(content: text, dueAt: nil) {
+                                draft = ""
+                            }
+                        }
                     }
                     .lotGlassButton()
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -203,8 +206,11 @@ struct ConversationPhoneView: View {
                         .textFieldStyle(.roundedBorder)
                     Button("发送") {
                         let text = draft
-                        draft = ""
-                        Task { await session.sendChat(text) }
+                        Task {
+                            if await session.sendChat(text) {
+                                draft = ""
+                            }
+                        }
                     }
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (session.status?.allowPhoneChat == false && !session.isDemo))
                 }
@@ -231,6 +237,12 @@ struct TasksPhoneView: View {
                     }
                     if let summary = task.summary, !summary.isEmpty {
                         Text(summary).font(.callout)
+                    }
+                    if let error = task.error, !error.isEmpty {
+                        Text(error).font(.caption).foregroundStyle(LotColor.overdue)
+                    }
+                    if let note = session.taskNotes[task.id] {
+                        Text(note).font(.caption)
                     }
                     if task.status == "running" || task.status == "queued" {
                         Button("停止这个任务") { Task { await session.stopTask(task) } }

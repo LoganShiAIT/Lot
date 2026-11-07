@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { LotStore } from '../store/store'
-import { ControlServer } from './controlServer'
+import { ControlServer, stopReceipt } from './controlServer'
 
 const SECRET = 'sk-test-SHOULD-NOT-LEAK'
 
@@ -296,6 +296,38 @@ test('畸形输入、越权、断线重连，以及关掉开关后旧令牌不�
   }
 })
 
+test('执行中的停止在状态变掉之前不能叫已停止', async () => {
+  assert.equal(stopReceipt('running', 'running').confirmed, false)
+  assert.match(stopReceipt('running', 'running').message, /原来的状态/)
+  assert.match(stopReceipt('running', 'stopped').message, /不会自动撤销/)
+  const { store, server } = boot({
+    onStop: async (id) => {
+      const task = store.getTask(id)
+      if (task) store.updateTask(id, { status: task.status })
+    }
+  })
+  const task = store.createTask({
+    conversation_id: 'default',
+    kind: 'codex',
+    title: '仍在跑',
+    instruction: '不要连接外部模型',
+    cwd: '/tmp/lot-work',
+    status: 'running'
+  })
+  await server.start()
+  try {
+    const port = server.listeningPort()
+    const token = String((await call(port, '/v1/pair', { method: 'POST', body: { code: server.issuePairCode().code } })).json?.token)
+    const stop = await call(port, `/v1/tasks/${task.id}/stop`, { method: 'POST', token })
+    assert.equal(stop.status, 202)
+    assert.equal(stop.json?.confirmed, false)
+    assert.equal((stop.json?.task as { status: string }).status, 'running')
+    assert.match(String(stop.json?.message), /不会撤销/)
+  } finally {
+    await server.stop()
+  }
+})
+
 test('配对码过期、停止任务只走注入的处理函数', async () => {
   let now = Date.parse('2026-11-07T00:00:00Z')
   let stopped = ''
@@ -324,6 +356,8 @@ test('配对码过期、停止任务只走注入的处理函数', async () => {
     const token = String((await call(port, '/v1/pair', { method: 'POST', body: { code: server.issuePairCode().code } })).json?.token)
     const stop = await call(port, `/v1/tasks/${task.id}/stop`, { method: 'POST', token })
     assert.equal(stop.status, 202)
+    assert.equal(stop.json?.confirmed, true)
+    assert.match(String(stop.json?.message), /还没有在执行端跑起来/)
     assert.equal(stopped, task.id)
     assert.equal(store.getTask(task.id)?.status, 'stopped')
   } finally {

@@ -39,6 +39,7 @@ final class Session: ObservableObject {
     @Published var busy = false
     @Published var reach: Reach = .unknown
     @Published var hasSyncedOnce = false
+    @Published var taskNotes: [String: String] = [:]
 
     private let defaults = UserDefaults.standard
     private var token: String?
@@ -87,6 +88,7 @@ final class Session: ObservableObject {
         mode = .signedOut
         reach = .unknown
         hasSyncedOnce = false
+        taskNotes = [:]
         status = nil
         memos = []
         messages = []
@@ -135,6 +137,9 @@ final class Session: ObservableObject {
             self.memos = try await memos.memos
             self.messages = try await messages.messages
             self.tasks = try await tasks.tasks
+            for item in self.tasks where item.status == "stopped" || item.status == "failed" || item.status == "completed" {
+                taskNotes[item.id] = nil
+            }
             banner = nil
             hasSyncedOnce = true
             reach = .synced
@@ -143,22 +148,25 @@ final class Session: ObservableObject {
         }
     }
 
-    func addMemo(content: String, dueAt: String?) async {
+    @discardableResult
+    func addMemo(content: String, dueAt: String?) async -> Bool {
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return false }
         if mode == .demo {
             memos.insert(MemoDTO(id: UUID().uuidString, content: text, dueAt: dueAt, status: "active", source: "phone", createdAt: ISO8601DateFormatter().string(from: Date()), updatedAt: ISO8601DateFormatter().string(from: Date())), at: 0)
-            return
+            return true
         }
-        guard let client = makeClient(includeToken: true) else { return }
+        guard let client = makeClient(includeToken: true) else { return false }
         var body: [String: Any] = ["content": text]
         if let dueAt, !dueAt.isEmpty { body["dueAt"] = dueAt }
         do {
             let box: MemoBox = try await client.post("/v1/memos", body: body)
             upsert(box.memo)
             markReached()
+            return true
         } catch {
             noteFailure(error, previous: reach)
+            return false
         }
     }
 
@@ -179,28 +187,30 @@ final class Session: ObservableObject {
         }
     }
 
-    func sendChat(_ text: String) async {
+    @discardableResult
+    func sendChat(_ text: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return false }
         if mode == .demo {
             messages.append(MessageDTO(id: messages.count + 1, role: "user", content: trimmed, source: "phone", createdAt: ""))
             messages.append(MessageDTO(id: messages.count + 1, role: "assistant", content: "演示模式不会调用模型，也不会在电脑上执行。", source: "desktop", createdAt: ""))
-            return
+            return true
         }
-        guard let client = makeClient(includeToken: true) else { return }
+        guard let client = makeClient(includeToken: true) else { return false }
         do {
             let _: ChatBox = try await client.post("/v1/chat", body: ["text": trimmed])
             markReached()
             await refresh()
+            return true
         } catch {
             noteFailure(error, previous: reach)
+            return false
         }
     }
 
     func stopTask(_ task: TaskDTO) async {
         if mode == .demo {
-            guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
-            tasks[index].status = "stopped"
+            taskNotes[task.id] = "演示没有把停止发给电脑，也不会撤销已经发生的执行。"
             return
         }
         guard let client = makeClient(includeToken: true) else { return }
@@ -212,6 +222,9 @@ final class Session: ObservableObject {
             } else {
                 await refresh()
             }
+            let note = box.message ?? "停止请求已送到电脑，还不能当成已经停止。已经写下的修改不会撤销。"
+            taskNotes[task.id] = note
+            banner = note
         } catch {
             noteFailure(error, previous: reach)
         }
