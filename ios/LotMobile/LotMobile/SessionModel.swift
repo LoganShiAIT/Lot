@@ -40,6 +40,10 @@ final class Session: ObservableObject {
     @Published var reach: Reach = .unknown
     @Published var hasSyncedOnce = false
     @Published var taskNotes: [String: String] = [:]
+    @Published var composeDraft = ""
+    @Published var pendingMemoId: String?
+    @Published var phoneTab = 0
+    @Published var sendingChat = false
 
     private let defaults = UserDefaults.standard
     private var token: String?
@@ -148,8 +152,15 @@ final class Session: ObservableObject {
         }
     }
 
+    func stageMemo(_ memo: MemoDTO) {
+        composeDraft = memo.content
+        pendingMemoId = memo.id
+        phoneTab = 1
+        banner = "已放进对话输入框。点发送才会送出，现在不会执行，也不会把备忘标成完成。"
+    }
+
     @discardableResult
-    func addMemo(content: String, dueAt: String?) async -> Bool {
+    func addMemo(content: String, dueAt: String?, clientKey: String?) async -> Bool {
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         if mode == .demo {
@@ -159,6 +170,7 @@ final class Session: ObservableObject {
         guard let client = makeClient(includeToken: true) else { return false }
         var body: [String: Any] = ["content": text]
         if let dueAt, !dueAt.isEmpty { body["dueAt"] = dueAt }
+        if let clientKey, !clientKey.isEmpty { body["clientKey"] = clientKey }
         do {
             let box: MemoBox = try await client.post("/v1/memos", body: body)
             upsert(box.memo)
@@ -191,14 +203,22 @@ final class Session: ObservableObject {
     func sendChat(_ text: String) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        if sendingChat { return false }
+        sendingChat = true
+        defer { sendingChat = false }
         if mode == .demo {
             messages.append(MessageDTO(id: messages.count + 1, role: "user", content: trimmed, source: "phone", createdAt: ""))
             messages.append(MessageDTO(id: messages.count + 1, role: "assistant", content: "演示模式不会调用模型，也不会在电脑上执行。", source: "desktop", createdAt: ""))
+            pendingMemoId = nil
             return true
         }
         guard let client = makeClient(includeToken: true) else { return false }
+        let memoId = pendingMemoId
         do {
-            let _: ChatBox = try await client.post("/v1/chat", body: ["text": trimmed])
+            var body: [String: Any] = ["text": trimmed]
+            if let memoId { body["memoId"] = memoId }
+            let _: ChatBox = try await client.post("/v1/chat", body: body)
+            pendingMemoId = nil
             markReached()
             await refresh()
             return true

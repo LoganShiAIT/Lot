@@ -10,6 +10,22 @@ struct StatusDTO: Codable {
     var activeTasks: Int
 }
 
+struct MemoLinkMessage: Codable, Identifiable {
+    var id: Int
+    var excerpt: String
+}
+
+struct MemoLinkTask: Codable, Identifiable {
+    var id: String
+    var title: String
+    var status: String
+}
+
+struct MemoLinks: Codable {
+    var messages: [MemoLinkMessage]
+    var tasks: [MemoLinkTask]
+}
+
 struct MemoDTO: Codable, Identifiable {
     var id: String
     var content: String
@@ -18,6 +34,7 @@ struct MemoDTO: Codable, Identifiable {
     var source: String
     var createdAt: String
     var updatedAt: String
+    var links: MemoLinks?
 }
 
 struct MessageDTO: Codable, Identifiable {

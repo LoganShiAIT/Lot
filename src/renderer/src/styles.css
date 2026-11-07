@@ -54,9 +54,11 @@ button.ghost { background: #1d242c; color: #c7d1da; }
 .codex-status { font-size: 12px; color: #9aa7b3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .composer {
-  display: flex; gap: 10px; padding: 12px 16px;
+  display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 16px;
   border-top: 1px solid #1f262e; background: #14191f;
 }
+.stage-hint { flex: 1 0 100%; font-size: 12px; color: #d9c7a8; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.memo-links { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #6d5c4a; }
 .composer textarea {
   flex: 1; resize: none; border-radius: 8px; border: 1px solid #26303a;
   background: #0d1116; color: #e6e9ec; padding: 9px 12px; font-size: 14px;

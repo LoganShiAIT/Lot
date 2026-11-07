@@ -57,6 +57,29 @@ test('未允许手机发消息时，不能单独打开手机执行', () => {
   assert.equal(next.remote?.port, 47321)
 })
 
+test('同一个 clientKey 不会重复创建备忘，关联只来自真实消息和任务', () => {
+  const store = tempStore()
+  const first = store.addMemo('买菜', { source: 'manual', clientKey: 'memo-key-001' })
+  const again = store.addMemo('买菜的另一句', { source: 'manual', clientKey: 'memo-key-001' })
+  assert.equal(again.id, first.id)
+  assert.equal(store.listMemos().length, 1)
+  assert.equal(again.content, '买菜')
+  store.addMessage('default', 'user', '帮我看看买菜', { memo_id: first.id })
+  const task = store.createTask({
+    conversation_id: 'default',
+    kind: 'codex',
+    title: '买菜',
+    instruction: '帮我看看买菜',
+    cwd: '/tmp',
+    memo_id: first.id
+  })
+  const links = store.linksForMemo(first.id)
+  assert.equal(links.messages.length, 1)
+  assert.equal(links.tasks[0]?.id, task.id)
+  assert.equal(store.getMemo(first.id)?.status, 'active')
+  assert.deepEqual(store.linksForMemo('missing'), { messages: [], tasks: [] })
+})
+
 test('备忘完成可以撤销，设备摘要不含令牌哈希', () => {
   const store = tempStore()
   const memo = store.addMemo('买牛奶', { source: 'manual' })

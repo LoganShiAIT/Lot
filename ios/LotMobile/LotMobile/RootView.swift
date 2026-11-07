@@ -69,10 +69,10 @@ struct ConnectedView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
             }
-            TabView {
-                MemoPhoneView().tabItem { Label("备忘", systemImage: "bookmark") }
-                ConversationPhoneView().tabItem { Label("对话", systemImage: "text.bubble") }
-                TasksPhoneView().tabItem { Label("任务", systemImage: "checklist") }
+            TabView(selection: $session.phoneTab) {
+                MemoPhoneView().tabItem { Label("备忘", systemImage: "bookmark") }.tag(0)
+                ConversationPhoneView().tabItem { Label("对话", systemImage: "text.bubble") }.tag(1)
+                TasksPhoneView().tabItem { Label("任务", systemImage: "checklist") }.tag(2)
             }
         }
         .modifier(LotPageFill())
@@ -114,12 +114,21 @@ struct MemoPhoneView: View {
     @EnvironmentObject private var session: Session
     @State private var draft = ""
     @State private var query = ""
-    @State private var showDone = false
+    @State private var filter = "open"
+    @State private var saving = false
+    @State private var inflightKey: String?
 
     private var visible: [MemoDTO] {
         session.memos.filter { memo in
-            (showDone ? memo.status == "done" : memo.status == "active") &&
-            (query.isEmpty || memo.content.localizedCaseInsensitiveContains(query))
+            let matchesFilter: Bool
+            if filter == "done" {
+                matchesFilter = memo.status == "done"
+            } else if filter == "overdue" {
+                matchesFilter = memo.status == "active" && isOverdue(memo)
+            } else {
+                matchesFilter = memo.status == "active"
+            }
+            return matchesFilter && (query.isEmpty || memo.content.localizedCaseInsensitiveContains(query))
         }
     }
 
@@ -128,34 +137,54 @@ struct MemoPhoneView: View {
             List {
                 Section {
                     TextField("写一条备忘", text: $draft)
-                    Button("记下") {
+                    Button(saving ? "记下中…" : "记下") {
                         let text = draft
+                        guard !saving else { return }
+                        let key = inflightKey ?? UUID().uuidString
+                        inflightKey = key
+                        saving = true
                         Task {
-                            if await session.addMemo(content: text, dueAt: nil) {
+                            let ok = await session.addMemo(content: text, dueAt: nil, clientKey: key)
+                            saving = false
+                            if ok {
                                 draft = ""
+                                inflightKey = nil
                             }
                         }
                     }
                     .lotGlassButton()
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(saving || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Section {
                     TextField("搜索", text: $query)
-                    Picker("范围", selection: $showDone) {
-                        Text("未完成").tag(false)
-                        Text("已完成").tag(true)
+                    Picker("范围", selection: $filter) {
+                        Text("未完成").tag("open")
+                        Text("逾期").tag("overdue")
+                        Text("已完成").tag("done")
                     }
                     .pickerStyle(.segmented)
                 }
                 Section {
                     if visible.isEmpty {
-                        Text(query.isEmpty ? "没有备忘" : "没有匹配")
+                        Text(query.isEmpty ? (filter == "done" ? "还没有已完成的备忘" : filter == "overdue" ? "没有逾期备忘" : "还没有未完成的备忘") : "没有匹配的备忘")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(visible) { memo in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(memo.content).font(.body)
                             Text(memoLine(memo)).font(.caption).foregroundStyle(memo.status == "active" && isOverdue(memo) ? LotColor.overdue : .secondary)
+                            if let links = memo.links {
+                                ForEach(links.messages) { message in
+                                    Text("对话：\(message.excerpt)").font(.caption)
+                                }
+                                ForEach(links.tasks) { task in
+                                    Text("\(statusTitle(task.status)) · \(task.title)").font(.caption)
+                                }
+                            }
+                            if memo.status == "active" {
+                                Button("放到对话") { session.stageMemo(memo) }
+                                    .lotGlassButton()
+                            }
                             Button(memo.status == "done" ? "撤销" : "完成") {
                                 Task { await session.setMemo(memo, done: memo.status != "done") }
                             }
@@ -180,7 +209,6 @@ struct MemoPhoneView: View {
 
 struct ConversationPhoneView: View {
     @EnvironmentObject private var session: Session
-    @State private var draft = ""
 
     var body: some View {
         NavigationStack {
@@ -201,18 +229,24 @@ struct ConversationPhoneView: View {
                     }
                 }
                 .listStyle(.plain)
+                if session.pendingMemoId != nil {
+                    Text(session.isDemo ? "演示：文字在输入框里，发送也不会连到电脑，备忘不会自动完成。" : "已放入输入框。点发送才会送出，现在不会执行，备忘也不会自动完成。")
+                        .font(.caption)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                }
                 HStack {
-                    TextField(session.isDemo ? "演示不会发到电脑" : (session.status?.allowPhoneChat == false ? "发消息未授权" : "发到主对话"), text: $draft)
+                    TextField(session.isDemo ? "演示不会发到电脑" : (session.status?.allowPhoneChat == false ? "发消息未授权" : "发到主对话"), text: $session.composeDraft)
                         .textFieldStyle(.roundedBorder)
                     Button("发送") {
-                        let text = draft
                         Task {
-                            if await session.sendChat(text) {
-                                draft = ""
+                            if await session.sendChat(session.composeDraft) {
+                                session.composeDraft = ""
                             }
                         }
                     }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (session.status?.allowPhoneChat == false && !session.isDemo))
+                    .lotGlassButton()
+                    .disabled(session.sendingChat || session.composeDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (session.status?.allowPhoneChat == false && !session.isDemo))
                 }
                 .padding(12)
             }

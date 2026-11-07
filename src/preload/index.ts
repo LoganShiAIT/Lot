@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
   getHistory: (): Promise<unknown[]> => ipcRenderer.invoke('chat:history'),
-  sendChat: (text: string): void => ipcRenderer.send('chat:send', text),
+  sendChat: (text: string, memoId?: string): void => ipcRenderer.send('chat:send', text, memoId),
   onDelta: (cb: (delta: string) => void): (() => void) => {
     const listener = (_e: unknown, delta: string) => cb(delta)
     ipcRenderer.on('chat:delta', listener)
@@ -38,7 +38,8 @@ const api = {
     ipcRenderer.invoke('task:append', taskId, text),
   stopTask: (taskId: string): Promise<{ ok: boolean; detail?: string }> => ipcRenderer.invoke('task:stop', taskId),
   listMemos: (): Promise<unknown[]> => ipcRenderer.invoke('memo:list'),
-  addMemo: (content: string, dueAt?: string): Promise<unknown> => ipcRenderer.invoke('memo:add', content, dueAt),
+  addMemo: (content: string, dueAt?: string, clientKey?: string): Promise<unknown> =>
+    ipcRenderer.invoke('memo:add', content, dueAt, clientKey),
   completeMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:complete', id),
   reopenMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:reopen', id),
   deleteMemo: (id: string): Promise<boolean> => ipcRenderer.invoke('memo:delete', id),

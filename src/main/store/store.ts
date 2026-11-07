@@ -15,6 +15,7 @@ export interface Message {
   task_id?: string
   tool_name?: string
   source?: 'desktop' | 'phone'
+  memo_id?: string
   created_at: string
 }
 
@@ -32,6 +33,7 @@ export interface Task {
   progress?: string
   summary?: string
   error?: string
+  memo_id?: string
   created_at: string
   updated_at: string
 }
@@ -57,6 +59,7 @@ export interface Memo {
   status: 'active' | 'done'
   reminded: boolean
   source: 'chat' | 'manual' | 'phone'
+  client_key?: string
   created_at: string
   updated_at: string
 }
@@ -218,6 +221,7 @@ export class LotStore {
       task_id: opts.task_id,
       tool_name: opts.tool_name,
       source: opts.source,
+      memo_id: opts.memo_id,
       created_at: new Date().toISOString()
     }
     this.db.messages.push(m)
@@ -280,7 +284,17 @@ export class LotStore {
 
   // ---- 备忘录（W-11） ----
 
-  addMemo(content: string, opts: { due_at?: string; source: Memo['source'] } = { source: 'manual' }): Memo {
+  getMemo(id: string): Memo | null {
+    return this.db.memos.find((m) => m.id === id) ?? null
+  }
+
+  /** 同一个 client_key 只创建一次。旧备忘没有这个字段，不受影响。 */
+  addMemo(content: string, opts: { due_at?: string; source: Memo['source']; clientKey?: string } = { source: 'manual' }): Memo {
+    const clientKey = opts.clientKey?.trim()
+    if (clientKey) {
+      const existing = this.db.memos.find((m) => m.client_key === clientKey)
+      if (existing) return existing
+    }
     const now = new Date().toISOString()
     const m: Memo = {
       id: randomUUID().slice(0, 8),
@@ -289,6 +303,7 @@ export class LotStore {
       status: 'active',
       reminded: false,
       source: opts.source,
+      client_key: clientKey || undefined,
       created_at: now,
       updated_at: now
     }
@@ -341,6 +356,17 @@ export class LotStore {
     return this.db.memos.filter(
       (m) => m.status === 'active' && !m.reminded && m.due_at && Date.parse(m.due_at) <= now
     )
+  }
+
+  linksForMemo(memoId: string): { messages: { id: number; excerpt: string }[]; tasks: { id: string; title: string; status: TaskStatus }[] } {
+    return {
+      messages: this.db.messages
+        .filter((m) => m.memo_id === memoId && m.kind === 'text' && m.role === 'user')
+        .map((m) => ({ id: m.id, excerpt: m.content.slice(0, 80) })),
+      tasks: this.db.tasks
+        .filter((t) => t.memo_id === memoId)
+        .map((t) => ({ id: t.id, title: t.title, status: t.status }))
+    }
   }
 
   markReminded(id: string): void {

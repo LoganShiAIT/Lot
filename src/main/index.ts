@@ -182,7 +182,7 @@ async function applyRemote() {
     allowPhoneChat: remote.allowPhoneChat,
     allowPhoneDelegate: remote.allowPhoneDelegate,
     version: app.getVersion(),
-    onChat: (text) => runChat(text, { allowDelegate: remote.allowPhoneDelegate, source: 'phone' }),
+    onChat: (text, memoId) => runChat(text, { allowDelegate: remote.allowPhoneDelegate, source: 'phone', memoId }),
     onStopTask: async (id) => {
       const task = store.getTask(id)
       if (!task) throw new Error('任务不存在')
@@ -203,7 +203,11 @@ async function applyRemote() {
   return remoteSnapshot()
 }
 
-function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop' | 'phone' }): Promise<void> {
+function memoViews() {
+  return store.listMemos().map((memo) => ({ ...memo, links: store.linksForMemo(memo.id) }))
+}
+
+function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop' | 'phone'; memoId?: string }): Promise<void> {
   return (async () => {
     try {
       await agent.chat(
@@ -231,7 +235,7 @@ function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop'
         opts
       )
       send('chat:done')
-      send('memo:update', store.listMemos())
+      send('memo:update', memoViews())
     } catch (err) {
       send('chat:error', String(err))
       throw err
@@ -309,30 +313,30 @@ function registerIpc(): void {
     }
   })
 
-  ipcMain.handle('memo:list', () => store.listMemos())
-  ipcMain.handle('memo:add', (_e, content: string, dueAt?: string) => {
-    const m = store.addMemo(content, { due_at: dueAt, source: 'manual' })
-    send('memo:update', store.listMemos())
-    return m
+  ipcMain.handle('memo:list', () => memoViews())
+  ipcMain.handle('memo:add', (_e, content: string, dueAt?: string, clientKey?: string) => {
+    const m = store.addMemo(content, { due_at: dueAt, source: 'manual', clientKey })
+    send('memo:update', memoViews())
+    return { ...m, links: store.linksForMemo(m.id) }
   })
   ipcMain.handle('memo:complete', (_e, id: string) => {
     const m = store.completeMemo(id)
-    send('memo:update', store.listMemos())
+    send('memo:update', memoViews())
     return m
   })
   ipcMain.handle('memo:reopen', (_e, id: string) => {
     const m = store.reopenMemo(id)
-    send('memo:update', store.listMemos())
+    send('memo:update', memoViews())
     return m
   })
   ipcMain.handle('memo:delete', (_e, id: string) => {
     const ok = store.deleteMemo(id)
-    send('memo:update', store.listMemos())
+    send('memo:update', memoViews())
     return ok
   })
 
-  ipcMain.on('chat:send', (_e, text: string) => {
-    void runChat(text, { allowDelegate: true, source: 'desktop' }).catch(() => undefined)
+  ipcMain.on('chat:send', (_e, text: string, memoId?: string) => {
+    void runChat(text, { allowDelegate: true, source: 'desktop', memoId }).catch(() => undefined)
   })
 }
 

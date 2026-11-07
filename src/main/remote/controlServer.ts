@@ -19,7 +19,7 @@ export interface ControlDeps {
   allowPhoneDelegate: boolean
   version?: string
   platform?: NodeJS.Platform
-  onChat?: (text: string) => Promise<void>
+  onChat?: (text: string, memoId?: string) => Promise<void>
   onStopTask?: (taskId: string) => Promise<void>
   now?: () => number
 }
@@ -172,7 +172,7 @@ export class ControlServer {
       if (memoAction && method === 'POST') {
         const memo = memoAction[2] === 'complete' ? this.deps.store.completeMemo(memoAction[1]) : this.deps.store.reopenMemo(memoAction[1])
         if (!memo) return json(res, 404, { error: 'not_found', message: '没有这条备忘' })
-        return json(res, 200, { memo: memoDto(memo) })
+        return json(res, 200, { memo: this.presentMemo(memo) })
       }
 
       const stop = path.match(/^\/v1\/tasks\/([A-Za-z0-9-]{8,80})\/stop$/)
@@ -200,8 +200,10 @@ export class ControlServer {
             message: '电脑端未允许手机发起执行。可以先在电脑上打开该授权，或在电脑对话里说「帮我做」。'
           })
         }
-        await this.deps.onChat(text.slice(0, 8000))
-        return json(res, 202, { accepted: true })
+        const requestedMemo = typeof body.memoId === 'string' ? body.memoId : ''
+        const memoId = requestedMemo && this.deps.store.getMemo(requestedMemo) ? requestedMemo : undefined
+        await this.deps.onChat(text.slice(0, 8000), memoId)
+        return json(res, 202, { accepted: true, memoId: memoId ?? null })
       }
 
       return json(res, 404, { error: 'not_found', message: '没有这个接口' })
@@ -268,16 +270,20 @@ export class ControlServer {
       }))
   }
 
+  private presentMemo(memo: Memo) {
+    return { ...memoDto(memo), links: this.deps.store.linksForMemo(memo.id) }
+  }
+
   private memoList(url: URL) {
     const q = url.searchParams.get('q')?.trim().toLowerCase() ?? ''
     const status = url.searchParams.get('status')
     return this.deps.store
       .listMemos(status === 'active' || status === 'done' ? status : undefined)
       .filter((m) => !q || m.content.toLowerCase().includes(q))
-      .map(memoDto)
+      .map((memo) => this.presentMemo(memo))
   }
 
-  private createMemo(body: Record<string, unknown>): { memo: ReturnType<typeof memoDto> } | { error: string; message: string } {
+  private createMemo(body: Record<string, unknown>) {
     const content = typeof body.content === 'string' ? body.content.trim() : ''
     if (!content) return { error: 'bad_request', message: '备忘内容不能为空' }
     let due: string | undefined
@@ -285,7 +291,15 @@ export class ControlServer {
       if (Number.isNaN(Date.parse(body.dueAt))) return { error: 'bad_request', message: '到期时间无法解析' }
       due = body.dueAt
     }
-    return { memo: memoDto(this.deps.store.addMemo(content.slice(0, 500), { due_at: due, source: 'phone' })) }
+    const clientKey = typeof body.clientKey === 'string' ? body.clientKey.trim() : ''
+    if (clientKey && !/^[A-Za-z0-9_-]{8,80}$/.test(clientKey)) {
+      return { error: 'bad_request', message: 'clientKey 无法识别' }
+    }
+    return {
+      memo: this.presentMemo(
+        this.deps.store.addMemo(content.slice(0, 500), { due_at: due, source: 'phone', clientKey: clientKey || undefined })
+      )
+    }
   }
 }
 

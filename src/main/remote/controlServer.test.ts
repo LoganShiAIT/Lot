@@ -25,7 +25,7 @@ async function call(
   return { status: res.status, text, json: text ? (JSON.parse(text) as Record<string, unknown>) : null }
 }
 
-function boot(opts?: { chat?: boolean; delegate?: boolean; now?: () => number; onChat?: (text: string) => Promise<void>; onStop?: (id: string) => Promise<void> }) {
+function boot(opts?: { chat?: boolean; delegate?: boolean; now?: () => number; onChat?: (text: string, memoId?: string) => Promise<void>; onStop?: (id: string) => Promise<void> }) {
   const store = new LotStore(mkdtempSync(join(tmpdir(), 'lot-remote-')))
   store.saveSettings({
     model: { baseUrl: 'https://example.test/v1', model: 'demo', apiKey: SECRET },
@@ -323,6 +323,47 @@ test('执行中的停止在状态变掉之前不能叫已停止', async () => {
     assert.equal(stop.json?.confirmed, false)
     assert.equal((stop.json?.task as { status: string }).status, 'running')
     assert.match(String(stop.json?.message), /不会撤销/)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('备忘重复提交不新增，关联发送不自动完成，聊天失败不重试', async () => {
+  let calls = 0
+  let seen = 'unset'
+  const { store, server } = boot({
+    chat: true,
+    delegate: false,
+    onChat: async (text, memoId) => {
+      calls += 1
+      seen = memoId ?? ''
+      if (text === '失败一次') throw new Error('stop')
+    }
+  })
+  await server.start()
+  try {
+    const port = server.listeningPort()
+    const token = String((await call(port, '/v1/pair', { method: 'POST', body: { code: server.issuePairCode().code } })).json?.token)
+    const badKey = await call(port, '/v1/memos', { method: 'POST', token, body: { content: '坏钥匙', clientKey: '!!!' } })
+    assert.equal(badKey.status, 400)
+    const created = await call(port, '/v1/memos', { method: 'POST', token, body: { content: '浇花', clientKey: 'memo-key-01' } })
+    const id = String((created.json?.memo as { id: string }).id)
+    const again = await call(port, '/v1/memos', { method: 'POST', token, body: { content: '浇花第二遍', clientKey: 'memo-key-01' } })
+    assert.equal(String((again.json?.memo as { id: string }).id), id)
+    assert.equal(store.listMemos().length, 1)
+    const chat = await call(port, '/v1/chat', { method: 'POST', token, body: { text: '先讨论怎么浇花', memoId: id } })
+    assert.equal(chat.status, 202)
+    assert.equal(chat.json?.memoId, id)
+    assert.equal(seen, id)
+    assert.equal(calls, 1)
+    assert.equal(store.getMemo(id)?.status, 'active')
+    const failed = await call(port, '/v1/chat', { method: 'POST', token, body: { text: '失败一次', memoId: id } })
+    assert.equal(failed.status, 500)
+    assert.equal(calls, 2)
+    const missing = await call(port, '/v1/chat', { method: 'POST', token, body: { text: '先讨论', memoId: 'missing-memo' } })
+    assert.equal(missing.status, 202)
+    assert.equal(missing.json?.memoId, null)
+    assert.equal(seen, '')
   } finally {
     await server.stop()
   }

@@ -16,6 +16,8 @@ export default function App() {
   const [railOpen, setRailOpen] = useState(true)
   const [modelReady, setModelReady] = useState(false)
   const [platform, setPlatform] = useState('')
+  const [pendingMemoId, setPendingMemoId] = useState<string | null>(null)
+  const sendingRef = useRef(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -53,11 +55,15 @@ export default function App() {
     const offTask = window.lot.onTaskUpdate((t) => setTasks((prev) => ({ ...prev, [t.id]: t })))
     const offMemo = window.lot.onMemoUpdate((list) => setMemos(list))
     const offDone = window.lot.onDone(() => {
+      sendingRef.current = false
       setStreaming(false)
       setToolLine('')
+      setInput('')
+      setPendingMemoId(null)
       setMessages((prev) => prev.map((m) => (m.role === 'assistant' && m.kind === 'text' ? { ...m, done: true } : m)))
     })
     const offError = window.lot.onError((msg) => {
+      sendingRef.current = false
       setMessages((prev) => [...prev, { role: 'assistant', content: `[错误] ${msg}`, kind: 'text' }])
       setStreaming(false)
     })
@@ -82,15 +88,20 @@ export default function App() {
 
   const send = (): void => {
     const text = input.trim()
-    if (!text || streaming) return
-    setInput('')
+    if (!text || streaming || sendingRef.current) return
+    sendingRef.current = true
     setStreaming(true)
     setMessages((prev) => [
       ...prev,
-      { role: 'user', content: text, kind: 'text', source: 'desktop' },
+      { role: 'user', content: text, kind: 'text', source: 'desktop', memo_id: pendingMemoId ?? undefined },
       { role: 'assistant', content: '', kind: 'text', done: false }
     ])
-    window.lot.sendChat(text)
+    window.lot.sendChat(text, pendingMemoId ?? undefined)
+  }
+
+  const stageMemo = (memo: Memo): void => {
+    setInput(memo.content)
+    setPendingMemoId(memo.id)
   }
 
   const openCount = memos.filter((m) => m.status === 'active').length
@@ -117,7 +128,7 @@ export default function App() {
       <TaskStrip tasks={Object.values(tasks)} />
 
       <div className="workspace">
-        {railOpen && <MemoRail memos={memos} onCollapse={() => setRailOpen(false)} />}
+        {railOpen && <MemoRail memos={memos} onCollapse={() => setRailOpen(false)} onStage={stageMemo} />}
         <main className="messages">
           {messages.length === 0 && (
             <div className="empty">
@@ -142,9 +153,16 @@ export default function App() {
       </div>
 
       <footer className="composer">
+        {pendingMemoId && (
+          <div className="stage-hint">
+            已放入输入框，还没发送，也不会执行。点发送后才关联这条备忘，备忘不会因此自动完成。
+            <button className="texty" onClick={() => setPendingMemoId(null)}>取消关联</button>
+          </div>
+        )}
         <textarea
           value={input}
-          placeholder={streaming ? '回复中…执行期间仍可继续聊' : '输入消息，Enter 发送；「帮我做：…」委派 Codex'}
+          disabled={streaming}
+          placeholder={streaming ? '回复中…失败不会自动再发' : '输入消息，Enter 发送；「帮我做：…」委派 Codex'}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {

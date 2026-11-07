@@ -55,9 +55,10 @@ export class Agent {
     userText: string,
     emit: (e: AgentEvent) => void,
     delegate: (instruction: string, cwd: string) => Task,
-    opts?: { allowDelegate?: boolean; source?: 'desktop' | 'phone' }
+    opts?: { allowDelegate?: boolean; source?: 'desktop' | 'phone'; memoId?: string }
   ): Promise<void> {
-    this.store.addMessage('default', 'user', userText, { source: opts?.source ?? 'desktop' })
+    const memoId = opts?.memoId && this.store.getMemo(opts.memoId) ? opts.memoId : undefined
+    this.store.addMessage('default', 'user', userText, { source: opts?.source ?? 'desktop', memo_id: memoId })
 
     const cfg = this.getModelConfig()
     if (!isConfigured(cfg)) {
@@ -71,7 +72,8 @@ export class Agent {
     if (opts?.allowDelegate !== false && looksLikeDelegate(userText)) {
       const cwd = this.extractCwd(userText) ?? this.store.getSettings().codex?.cwd ?? process.cwd()
       const task = delegate(userText, cwd)
-      this.store.addMessage('default', 'assistant', task.id, { kind: 'task-card', task_id: task.id })
+      if (memoId) this.store.updateTask(task.id, { memo_id: memoId })
+      this.store.addMessage('default', 'assistant', task.id, { kind: 'task-card', task_id: task.id, memo_id: memoId })
       emit({ type: 'task_card', task })
       const text = `已委派 Codex（${task.cwd}）：${task.instruction.slice(0, 120)}…\n任务卡片见上，进度与结果会实时更新；可继续聊其他事。`
       this.store.addMessage('default', 'assistant', text)

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import type { Memo } from './types'
+import { useMemo, useRef, useState } from 'react'
+import { STATUS_LABEL, type Memo } from './types'
 
 type Filter = 'open' | 'overdue' | 'done'
 type DueKind = 'none' | 'overdue' | 'today' | 'upcoming'
@@ -25,11 +25,13 @@ function dueLabel(iso: string | undefined, kind: DueKind): string {
 
 const SOURCE: Record<string, string> = { chat: '对话', manual: '手记', phone: '手机' }
 
-export function MemoRail({ memos, onCollapse }: { memos: Memo[]; onCollapse: () => void }) {
+export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onCollapse: () => void; onStage: (memo: Memo) => void }) {
   const [text, setText] = useState('')
   const [due, setDue] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('open')
+  const [saving, setSaving] = useState(false)
+  const clientKey = useRef<string | null>(null)
 
   const counts = useMemo(() => {
     const active = memos.filter((m) => m.status === 'active')
@@ -61,10 +63,19 @@ export function MemoRail({ memos, onCollapse }: { memos: Memo[]; onCollapse: () 
 
   const add = (): void => {
     const content = text.trim()
-    if (!content) return
-    void window.lot.addMemo(content, due ? new Date(due).toISOString() : undefined)
-    setText('')
-    setDue('')
+    if (!content || saving) return
+    if (!clientKey.current) clientKey.current = crypto.randomUUID()
+    const key = clientKey.current
+    setSaving(true)
+    void window.lot.addMemo(content, due ? new Date(due).toISOString() : undefined, key).then(
+      () => {
+        setText('')
+        setDue('')
+        clientKey.current = null
+        setSaving(false)
+      },
+      () => setSaving(false)
+    )
   }
 
   return (
@@ -87,7 +98,10 @@ export function MemoRail({ memos, onCollapse }: { memos: Memo[]; onCollapse: () 
           value={text}
           rows={2}
           placeholder="直接写下来，不必先去对话里说「记一下」"
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value)
+            if (!saving) clientKey.current = null
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault()
@@ -100,7 +114,7 @@ export function MemoRail({ memos, onCollapse }: { memos: Memo[]; onCollapse: () 
             到期
             <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} />
           </label>
-          <button className="primary" type="submit" disabled={!text.trim()}>记下</button>
+          <button className="primary" type="submit" disabled={!text.trim() || saving}>{saving ? '记下中…' : '记下'}</button>
         </div>
       </form>
       <input className="search" value={query} placeholder="搜索备忘" onChange={(e) => setQuery(e.target.value)} />
@@ -124,7 +138,14 @@ export function MemoRail({ memos, onCollapse }: { memos: Memo[]; onCollapse: () 
                 <span className="src">{SOURCE[m.source ?? 'manual'] ?? '手记'}</span>
               </div>
               <p>{m.content}</p>
+              {(m.links?.tasks.length || m.links?.messages.length) ? (
+                <div className="memo-links">
+                  {m.links?.messages.map((message) => <span key={message.id}>对话：{message.excerpt}</span>)}
+                  {m.links?.tasks.map((task) => <span key={task.id}>{STATUS_LABEL[task.status] ?? task.status} · {task.title}</span>)}
+                </div>
+              ) : null}
               <div className="memo-card-actions">
+                {m.status === 'active' && <button className="ghost slim" onClick={() => onStage(m)}>放到对话</button>}
                 {m.status === 'active' ? (
                   <button className="primary slim" onClick={() => void window.lot.completeMemo(m.id)}>完成</button>
                 ) : (

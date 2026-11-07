@@ -16,6 +16,7 @@ export interface Msg {
   kind: 'text' | 'task-card'
   task_id?: string
   source?: 'desktop' | 'phone'
+  memo_id?: string
   done?: boolean
 }
 
@@ -26,6 +27,10 @@ export interface Memo {
   status: 'active' | 'done'
   source?: 'chat' | 'manual' | 'phone'
   created_at: string
+  links?: {
+    messages: { id: number; excerpt: string }[]
+    tasks: { id: string; title: string; status: string }[]
+  }
 }
 
 export interface RemoteStatus {
@@ -50,7 +55,7 @@ export interface AppInfo {
 
 export interface LotApi {
   getHistory: () => Promise<Msg[]>
-  sendChat: (text: string) => void
+  sendChat: (text: string, memoId?: string) => void
   onDelta: (cb: (delta: string) => void) => () => void
   onTool: (cb: (ev: { phase: string; name: string; args?: string; output?: string; ok?: boolean }) => void) => () => void
   onDone: (cb: () => void) => () => void
@@ -64,7 +69,7 @@ export interface LotApi {
   appendTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
   stopTask: (taskId: string) => Promise<{ ok: boolean; detail?: string }>
   listMemos: () => Promise<Memo[]>
-  addMemo: (content: string, dueAt?: string) => Promise<unknown>
+  addMemo: (content: string, dueAt?: string, clientKey?: string) => Promise<unknown>
   completeMemo: (id: string) => Promise<unknown>
   reopenMemo: (id: string) => Promise<unknown>
   deleteMemo: (id: string) => Promise<boolean>
