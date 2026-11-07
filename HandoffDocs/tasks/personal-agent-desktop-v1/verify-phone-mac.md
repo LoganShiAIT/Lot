@@ -11,7 +11,8 @@
 - 配对码 8 位、5 分钟、成功后作废。电脑只存令牌哈希。手机把令牌放进钥匙串。
 - 已配对的手机可以看主对话、任务和备忘，也可以记备忘、完成和撤销。发消息、把「帮我做」交给 Codex，要分别再打开开关。
 - 关掉这两个开关后，已经配对的手机不能继续发消息或发起执行，备忘读写仍可用。关掉「启用手机控制」后端口不再监听。
-- iPhone 工程里的「只看演示」不建立连接，也不发请求。
+- iPhone 工程里的「只看演示」不建立连接，也不发请求。连上之后顶部会区分正在读取、已连接和连不上；断线时列表仍留着上次读到的内容，并可以重试。
+- iPhone 的液态玻璃来自 iOS 26 SDK 的 `glassEffect`、`GlassEffectContainer` 和 `buttonStyle(.glass)`。部署目标仍是 iOS 17。iOS 17–25 使用实色，不是模糊仿玻璃。构建这条路径需要 Xcode 26。
 
 ## 最短启动
 
@@ -31,10 +32,11 @@ npm run dev
 4. 生成配对码，在手机上输入。大约 5 分钟，用一次。
 5. Windows 若弹出防火墙，允许当前网络上的 Node / Electron。没有安装包；`npm run build` 之后用 `npx electron .` 打开的是同一程序。
 
-iPhone 工程要在装有 Xcode 15 或更新版本的 Mac 上构建。本仓库的 Linux 环境没有编译它：
+iPhone 工程要用 Xcode 26 构建。本仓库的 Linux 环境没有 Xcode，也没有编译它。先列出模拟器再选一个 iOS 26 目标：
 
 ```bash
-xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destination 'platform=iOS Simulator,name=iPhone 16' -configuration Debug CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -showdestinations
+xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destination 'platform=iOS Simulator,OS=26.0,name=iPhone 16' -configuration Debug CODE_SIGNING_ALLOWED=NO build
 ```
 
 真机需要自己的 Development Team，并允许签名。工程里为了模拟器原型关闭了签名。
@@ -55,7 +57,7 @@ xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destina
 
 ## 未测
 
-- 没有 `swiftc` / Xcode。Swift 只做了对照 iOS 17 的静态阅读：`NavigationStack`、`toolbar` 的 `.topBarTrailing`、`scrollContentBackground`、`foregroundStyle`、`URLSession` 的 async API、钥匙串 `SecItem` 都落在部署目标 17.0 之内。不能把这次阅读说成构建成功。
+- 没有 `swiftc` / Xcode。对照过 Apple 文档：[glassEffect(_:in:)](https://developer.apple.com/documentation/swiftui/view/glasseffect(_:in:))、[Applying Liquid Glass to custom views](https://developer.apple.com/documentation/swiftui/applying-liquid-glass-to-custom-views)、[Adopting Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)、[UIDesignRequiresCompatibility](https://developer.apple.com/documentation/bundleresources/information-property-list/uidesignrequirescompatibility)。`glassEffect`、`GlassEffectContainer`、`buttonStyle(.glass)` 和 `.regular.interactive()` 写在 `#available(iOS 26.0, *)` 里。这不是编译结果，Xcode 26 构建没有在这里跑过。
 - 没有在 macOS 上打开 Electron，因此 Mac 菜单、模板托盘图标、隐藏标题栏和通知没有运行验收。
 - 这一轮没有在 Windows 上点界面。关窗不退出和 Codex 的 `shell: win32` 仍是代码路径，不是这次的运行结果。
 - 没有真机配对，没有验证钥匙串在未签名模拟器里是否写入成功。写入失败时界面会说明，重启后需要重新配对。

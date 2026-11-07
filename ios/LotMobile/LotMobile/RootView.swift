@@ -44,13 +44,13 @@ struct PairingView: View {
                 }
                 Section {
                     Button(session.busy ? "正在配对…" : "配对") { Task { await session.pair() } }
+                        .lotGlassButton()
                         .disabled(session.busy)
                     Button("只看演示，不连接电脑") { session.enterDemo() }
                 }
             }
             .navigationTitle("连接 Lot")
-            .scrollContentBackground(.hidden)
-            .background(LotColor.paper)
+            .modifier(LotFormChrome())
         }
     }
 }
@@ -59,26 +59,15 @@ struct ConnectedView: View {
     @EnvironmentObject private var session: Session
 
     var body: some View {
-        VStack(spacing: 0) {
-            if session.isDemo {
-                Text("演示数据 · 没有连接电脑 · 不会发送请求")
-                    .font(.footnote.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(LotColor.demo)
-            } else {
-                Text("未加密 HTTP · 只连接你填写的那台电脑")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-            }
+        VStack(spacing: 12) {
+            LinkStrip()
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             if !session.isDemo, let banner = session.banner {
                 Text(banner)
                     .font(.footnote)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(LotColor.overdue.opacity(0.15))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
             }
             TabView {
                 MemoPhoneView().tabItem { Label("备忘", systemImage: "bookmark") }
@@ -86,7 +75,38 @@ struct ConnectedView: View {
                 TasksPhoneView().tabItem { Label("任务", systemImage: "checklist") }
             }
         }
-        .background(LotColor.paper)
+        .modifier(LotPageFill())
+    }
+}
+
+struct LinkStrip: View {
+    @EnvironmentObject private var session: Session
+
+    private var offline: Bool { !session.isDemo && session.reach == .offline }
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer {
+                strip
+            }
+        } else {
+            strip
+        }
+    }
+
+    private var strip: some View {
+        HStack(spacing: 12) {
+            Text(session.linkSummary)
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .lotGlassCapsule(attention: offline)
+            if offline {
+                Button("重试") { Task { await session.refresh() } }
+                    .lotGlassButton()
+            }
+        }
     }
 }
 
@@ -113,6 +133,7 @@ struct MemoPhoneView: View {
                         draft = ""
                         Task { await session.addMemo(content: text, dueAt: nil) }
                     }
+                    .lotGlassButton()
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Section {

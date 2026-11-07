@@ -4,7 +4,7 @@
 
 **当前状态：Windows 端首版功能仍在（2026-10-27，W-01~W-09 + W-11）。2026-11-07 在同一套 Electron 代码上加了 Mac 窗口/菜单适配（未在 macOS 上复验）、常驻备忘栏，以及默认关闭的手机控制。iPhone 工程在 `ios/LotMobile`，本仓库的 Linux 环境没有编译它。Mac 端整体验收（W-10）仍待在真机上执行。**
 
-桌面开发：`npm install`，`npm test`，`npm run typecheck`，`npm run dev`。手机协议测试包含在 `npm test` 里，不会连接真实模型。iOS 构建步骤见 [ios/README.md](ios/README.md)。
+桌面开发：`npm install`，`npm test`，`npm run typecheck`，`npm run dev`。手机协议测试包含在 `npm test` 里，不会连接真实模型。iOS 的液态玻璃路径要使用 Xcode 26 和 iOS 26 SDK 构建，步骤见 [ios/README.md](ios/README.md)。这里没有编译过该工程。
 
 先阅读 [项目目标与首版方案](HandoffDocs/tasks/personal-agent-desktop-v1/brief.md)。
 

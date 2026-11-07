@@ -1,5 +1,27 @@
 import Foundation
 
+enum Reach: Equatable {
+    case unknown
+    case refreshing
+    case synced
+    case offline
+}
+
+func isUnreachable(_ error: Error) -> Bool {
+    let code: URLError.Code
+    if let url = error as? URLError {
+        code = url.code
+    } else {
+        return false
+    }
+    switch code {
+    case .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff:
+        return true
+    default:
+        return false
+    }
+}
+
 @MainActor
 final class Session: ObservableObject {
     enum Mode { case signedOut, live, demo }
@@ -15,6 +37,8 @@ final class Session: ObservableObject {
     @Published var tasks: [TaskDTO] = []
     @Published var banner: String?
     @Published var busy = false
+    @Published var reach: Reach = .unknown
+    @Published var hasSyncedOnce = false
 
     private let defaults = UserDefaults.standard
     private var token: String?
@@ -31,9 +55,25 @@ final class Session: ObservableObject {
 
     var isDemo: Bool { mode == .demo }
 
+    var linkSummary: String {
+        if isDemo { return "演示 · 没有连接电脑 · 不会发送请求" }
+        switch reach {
+        case .refreshing:
+            return "正在读取 \(host.isEmpty ? "电脑" : host)…"
+        case .synced:
+            return "已连接 \(host) · 未加密 · 只连这台电脑"
+        case .offline:
+            return hasSyncedOnce ? "连不上电脑。列表仍是上次读到的内容。" : "连不上电脑，还没有读到内容。"
+        case .unknown:
+            return "还没有确认和电脑的连接"
+        }
+    }
+
     func enterDemo() {
         mode = .demo
         token = nil
+        reach = .unknown
+        hasSyncedOnce = false
         banner = "演示数据 · 没有连接你的电脑，这里的操作不会发到电脑"
         status = StatusDTO(app: "Lot", version: "demo", platform: "demo", modelConfigured: false, allowPhoneChat: true, allowPhoneDelegate: false, activeTasks: 1)
         memos = DemoData.memos
@@ -45,6 +85,8 @@ final class Session: ObservableObject {
         KeychainStore.delete(account: "device")
         token = nil
         mode = .signedOut
+        reach = .unknown
+        hasSyncedOnce = false
         status = nil
         memos = []
         messages = []
@@ -77,10 +119,13 @@ final class Session: ObservableObject {
 
     func refresh() async {
         if mode == .demo {
+            reach = .unknown
             banner = "演示模式没有连接电脑，下拉也不会同步。"
             return
         }
         guard mode == .live, let client = makeClient(includeToken: true) else { return }
+        let previous = reach
+        reach = .refreshing
         do {
             async let status: StatusDTO = try client.get("/v1/status")
             async let memos: MemoList = try client.get("/v1/memos")
@@ -91,13 +136,10 @@ final class Session: ObservableObject {
             self.messages = try await messages.messages
             self.tasks = try await tasks.tasks
             banner = nil
+            hasSyncedOnce = true
+            reach = .synced
         } catch {
-            if case LotClientError.http(401, let message) = error {
-                disconnect()
-                banner = message.isEmpty ? "电脑已拒绝这台手机，请重新配对。" : message
-                return
-            }
-            banner = error.localizedDescription
+            noteFailure(error, previous: previous)
         }
     }
 
@@ -114,8 +156,9 @@ final class Session: ObservableObject {
         do {
             let box: MemoBox = try await client.post("/v1/memos", body: body)
             upsert(box.memo)
+            markReached()
         } catch {
-            banner = error.localizedDescription
+            noteFailure(error, previous: reach)
         }
     }
 
@@ -130,8 +173,9 @@ final class Session: ObservableObject {
         do {
             let box: MemoBox = try await client.post(path, body: [:])
             upsert(box.memo)
+            markReached()
         } catch {
-            banner = error.localizedDescription
+            noteFailure(error, previous: reach)
         }
     }
 
@@ -146,9 +190,10 @@ final class Session: ObservableObject {
         guard let client = makeClient(includeToken: true) else { return }
         do {
             let _: ChatBox = try await client.post("/v1/chat", body: ["text": trimmed])
+            markReached()
             await refresh()
         } catch {
-            banner = error.localizedDescription
+            noteFailure(error, previous: reach)
         }
     }
 
@@ -161,14 +206,42 @@ final class Session: ObservableObject {
         guard let client = makeClient(includeToken: true) else { return }
         do {
             let box: StopBox = try await client.post("/v1/tasks/\(task.id)/stop", body: [:])
+            markReached()
             if let updated = box.task, let index = tasks.firstIndex(where: { $0.id == updated.id }) {
                 tasks[index] = updated
             } else {
                 await refresh()
             }
         } catch {
-            banner = error.localizedDescription
+            noteFailure(error, previous: reach)
         }
+    }
+
+    private func markReached() {
+        hasSyncedOnce = true
+        reach = .synced
+    }
+
+    private func noteFailure(_ error: Error, previous: Reach) {
+        if case LotClientError.http(let status, let message) = error {
+            if status == 401 {
+                disconnect()
+                banner = message.isEmpty ? "电脑已拒绝这台手机，请重新配对。" : message
+                return
+            }
+            // 电脑有响应。这不是断线，也不表示手机获得了新的执行权限。
+            hasSyncedOnce = true
+            reach = .synced
+            banner = message
+            return
+        }
+        if isUnreachable(error) {
+            reach = .offline
+            banner = nil
+            return
+        }
+        reach = previous == .synced ? .synced : .unknown
+        banner = error.localizedDescription
     }
 
     private func upsert(_ memo: MemoDTO) {

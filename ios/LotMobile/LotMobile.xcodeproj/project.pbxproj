@@ -11,6 +11,7 @@
 		BA000000000000000000000003 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000004 /* KeychainStore.swift */; };
 		BA000000000000000000000004 /* SessionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000005 /* SessionModel.swift */; };
 		BA000000000000000000000005 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000006 /* RootView.swift */; };
+		BA000000000000000000000006 /* LotGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000008 /* LotGlass.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -21,6 +22,7 @@
 		AA000000000000000000000005 /* SessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionModel.swift; sourceTree = "<group>"; };
 		AA000000000000000000000006 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		AA000000000000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA000000000000000000000008 /* LotGlass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LotGlass.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -50,6 +52,7 @@
 				AA000000000000000000000004 /* KeychainStore.swift */,
 				AA000000000000000000000005 /* SessionModel.swift */,
 				AA000000000000000000000006 /* RootView.swift */,
+				AA000000000000000000000008 /* LotGlass.swift */,
 				AA000000000000000000000007 /* Info.plist */,
 			);
 			path = LotMobile;
@@ -136,6 +139,7 @@
 				BA000000000000000000000003 /* KeychainStore.swift in Sources */,
 				BA000000000000000000000004 /* SessionModel.swift in Sources */,
 				BA000000000000000000000005 /* RootView.swift in Sources */,
+				BA000000000000000000000006 /* LotGlass.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
