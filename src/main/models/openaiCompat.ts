@@ -111,3 +111,12 @@ export async function* streamChat(
     yield { type: 'tool_calls', calls: [...acc.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => ({ id: v.id, name: v.name, arguments: v.args })) }
   }
 }
+
+/** 非流式收集。判断派发时不带工具。失败由调用方处理。 */
+export async function completeChat(cfg: ModelConfig, messages: ChatMessage[]): Promise<string> {
+  let text = ''
+  for await (const ev of streamChat(cfg, messages)) {
+    if (ev.type === 'delta') text += ev.text
+  }
+  return text
+}

@@ -78,7 +78,7 @@ export class HarnessManager {
           `这次委派被拒绝：standard 预设的沙箱模式是 ${mode || '未知'}，不能把改文件和命令限制在任务目录。没有启动这一轮。`
         )
       }
-      const prompted = await this.prompt(sessionId, 'queue', stored.instruction)
+      const prompted = await this.prompt(sessionId, 'queue', this.store.executionPrompt(stored))
       if (!prompted.ok) throw new Error(modelFailure(prompted.error))
       this.store.addTaskEvent(task.id, 'session/prompt', { accepted: true })
       const running = this.store.updateTask(task.id, { status: 'running', session_id: sessionId, cwd })

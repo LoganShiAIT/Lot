@@ -2,9 +2,10 @@
 import { app, BrowserWindow, Tray, Menu, Notification, nativeImage, ipcMain } from 'electron'
 import { join } from 'node:path'
 import { Agent } from './agent'
+import { maybeCompactIdle } from './agent/compaction'
 import { LotStore, type Task } from './store/store'
 import { HarnessManager } from './harness/manager'
-import { trayIconPng } from './utils/icon'
+import { markIconPng, trayIconPng } from './utils/icon'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -24,9 +25,10 @@ function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1040,
     height: 760,
-    minWidth: 720,
-    minHeight: 520,
+    minWidth: 880,
+    minHeight: 560,
     title: 'Lot',
+    icon: nativeImage.createFromBuffer(markIconPng(256)),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -92,20 +94,37 @@ function send(channel: string, ...args: unknown[]): void {
   mainWindow?.webContents.send(channel, ...args)
 }
 
+/** 空闲压缩检查：用户离开满 30 分钟且未摘要文本够长时做一次压缩，其余情况静默跳过。 */
+function compactTick(): void {
+  void maybeCompactIdle(store, agent.getModelConfig(), { isBusy: () => agent.isBusy() })
+}
+
+function residentRoster(): { id: string; name: string }[] {
+  return store.listResidents().map((bot) => ({ id: bot.id, name: bot.name }))
+}
+
 function registerIpc(): void {
   ipcMain.handle('chat:history', () => agent.getHistory())
   ipcMain.handle('task:list', () => store.listTasks())
+  ipcMain.handle('bot:list', () => residentRoster())
   ipcMain.handle('settings:get', () => {
     const settings = store.getSettings()
-    if (settings.model?.apiKey) settings.model.apiKey = '********'
-    return settings
+    return {
+      ...settings,
+      model: settings.model ? { ...settings.model } : null,
+      harness: settings.harness ? { ...settings.harness } : undefined
+    }
   })
   ipcMain.handle('settings:save', (_e, settings) => {
     const prev = store.getSettings()
     if (settings.model?.apiKey === '********' && prev.model?.apiKey) {
       settings.model.apiKey = prev.model.apiKey
     }
-    const next = { ...prev, ...settings, model: settings.model ?? prev.model }
+    const next = {
+      ...prev,
+      ...settings,
+      model: settings.model ? { ...settings.model } : prev.model
+    }
     if (settings.harness) {
       next.harness = { ...prev.harness, ...settings.harness }
       if (!next.harness.command) delete next.harness.command
@@ -167,13 +186,14 @@ function registerIpc(): void {
             else if (ev.type === 'tool_result') send('chat:tool', { phase: 'result', ...ev })
             else if (ev.type === 'task_card') send('task:update', ev.task)
           },
-          (instruction, cwd) => {
+          (instruction, cwd, meta) => {
             const task = store.createTask({
               conversation_id: 'default',
               kind: 'harness',
-              title: instruction.slice(0, 60),
+              title: meta?.title?.slice(0, 60) || instruction.slice(0, 60),
               instruction,
-              cwd
+              cwd,
+              resident_bot_id: meta?.residentBotId
             })
             void harness.startTask(task).catch((err: Error) => {
               const current = store.getTask(task.id)
@@ -190,6 +210,7 @@ function registerIpc(): void {
         )
         send('chat:done')
         send('memo:update', store.listMemos())
+        send('bot:update', residentRoster())
       } catch (err) {
         send('chat:error', String(err))
       }
@@ -199,7 +220,7 @@ function registerIpc(): void {
 
 app.whenReady().then(() => {
   store = new LotStore(app.getPath('userData'))
-  agent = new Agent(store)
+  agent = new Agent(store, { onResident: () => send('bot:update', residentRoster()) })
   harness = new HarnessManager(store)
   harness.onUpdate((task) => {
     send('task:update', task)
@@ -213,7 +234,9 @@ app.whenReady().then(() => {
   registerIpc()
   createWindow()
   createTray()
-  // W-11：到期备忘检查（应用运行期间，每分钟一次，只提醒一次）
+  if (process.platform === 'darwin') app.dock?.setIcon(nativeImage.createFromBuffer(markIconPng(256)))
+  // W-11：到期备忘检查（应用运行期间，每分钟一次，只提醒一次）；
+  // idle-context-compaction：空闲压缩检查挂在同一次驻留定时器上
   setInterval(() => {
     for (const m of store.dueUnreminded()) {
       const n = new Notification({ title: 'Lot · 备忘到期', body: m.content.slice(0, 160) })
@@ -221,7 +244,10 @@ app.whenReady().then(() => {
       n.show()
       store.markReminded(m.id)
     }
+    compactTick()
   }, 60_000)
+  // 上次运行离开后一直没打开：空闲已超 30 分钟时不另等一个周期，启动即补做同一次检查
+  compactTick()
   app.on('activate', () => showWindow())
 })
 

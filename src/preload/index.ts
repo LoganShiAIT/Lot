@@ -28,6 +28,12 @@ const api = {
   saveSettings: (settings: unknown): Promise<boolean> => ipcRenderer.invoke('settings:save', settings),
   isModelConfigured: (): Promise<boolean> => ipcRenderer.invoke('model:configured'),
   listTasks: (): Promise<unknown[]> => ipcRenderer.invoke('task:list'),
+  listBots: (): Promise<{ id: string; name: string }[]> => ipcRenderer.invoke('bot:list'),
+  onBotUpdate: (cb: (bots: { id: string; name: string }[]) => void): (() => void) => {
+    const listener = (_e: unknown, bots: { id: string; name: string }[]) => cb(bots)
+    ipcRenderer.on('bot:update', listener)
+    return () => ipcRenderer.removeListener('bot:update', listener)
+  },
   onTaskUpdate: (cb: (task: unknown) => void): (() => void) => {
     const listener = (_e: unknown, task: unknown) => cb(task)
     ipcRenderer.on('task:update', listener)

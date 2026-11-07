@@ -110,6 +110,37 @@ export const TOOL_DEFS: ToolDef[] = [
         required: ['id']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_tasks',
+      description:
+        '按状态列出任务，只返回 id、标题和状态。默认列未完成的（queued/running/needs_input/pending_check）；completed/failed/stopped 需显式指定状态查询。',
+      parameters: {
+        type: 'object',
+        properties: {
+          status: {
+            type: 'string',
+            enum: ['queued', 'running', 'needs_input', 'pending_check', 'completed', 'failed', 'stopped'],
+            description: '要查询的状态；省略则列全部未完成任务'
+          }
+        },
+        required: []
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_task',
+      description: '按 id 读取一个任务已保存的指令、状态、进度和结果。任务正文只存在任务表里，需要时用这个工具查看。',
+      parameters: {
+        type: 'object',
+        properties: { id: { type: 'string', description: '任务 id（来自 list_tasks 或系统提示里的任务索引）' } },
+        required: ['id']
+      }
+    }
   }
 ]
 
@@ -160,6 +191,28 @@ export function executeTool(name: string, argsJson: string, ctx: ToolContext): T
     if (name === 'complete_memo') {
       const m = ctx.store.completeMemo(String(args.id ?? ''))
       return m ? { ok: true, output: `备忘 ${m.id} 已完成：${m.content}` } : { ok: false, output: '未找到该 id' }
+    }
+    if (name === 'list_tasks') {
+      const all = ctx.store.listTasks()
+      const status = args.status ? String(args.status) : null
+      const unfinished = ['queued', 'running', 'needs_input', 'pending_check']
+      const list = status ? all.filter((t) => t.status === status) : all.filter((t) => unfinished.includes(t.status))
+      const lines = list.map((t) => `[${t.status}] ${t.id} ${t.title}`)
+      return { ok: true, output: lines.length === 0 ? '（无）' : lines.join('\n') }
+    }
+    if (name === 'read_task') {
+      const t = ctx.store.getTask(String(args.id ?? ''))
+      if (!t) return { ok: false, output: '未找到该任务 id' }
+      const lines = [
+        `id：${t.id}`,
+        `标题：${t.title}`,
+        `状态：${t.status}`,
+        `指令：${t.instruction}`,
+        `进度：${t.progress ?? '（暂无）'}`,
+        `结果：${t.summary ?? '（暂无）'}`,
+        t.error ? `错误：${t.error}` : null
+      ].filter((x): x is string => !!x)
+      return { ok: true, output: lines.join('\n') }
     }
     return { ok: false, output: `未知工具：${name}` }
   } catch (err) {

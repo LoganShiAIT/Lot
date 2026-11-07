@@ -3,6 +3,14 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import {
+  composeResidentInstruction,
+  emptyMemory,
+  MEMORY_WRITE_CAP,
+  withEvent,
+  withFact,
+  type BotMemory
+} from '../agent/memory'
 
 export type TaskStatus = 'queued' | 'running' | 'needs_input' | 'completed' | 'failed' | 'stopped' | 'pending_check'
 
@@ -44,14 +52,32 @@ export interface Task {
   pending_rpc?: string
   pending_approval_id?: string
   pending_questions?: TaskQuestion[]
+  resident_bot_id?: string
   created_at: string
   updated_at: string
+}
+
+export interface ResidentBot {
+  id: string
+  name: string
+  created_at: string
+  memory: BotMemory
 }
 
 export interface Settings {
   model: { baseUrl: string; model: string; apiKey?: string } | null
   codex?: { cwd?: string }
   harness?: { command?: string; cwd?: string }
+}
+
+/** 空闲压缩状态（idle-context-compaction）。旧数据文件缺这张表时视为尚未压缩。 */
+export interface CompactionState {
+  /** 当前工作摘要；null 表示从未压缩过 */
+  summary: string | null
+  /** 已纳入摘要的最后一条消息 id（水位） */
+  watermark: number | null
+  /** 上次成功压缩时间 */
+  last_run_at: string | null
 }
 
 export interface Memo {
@@ -71,7 +97,11 @@ interface DbShape {
   tasks: Task[]
   task_events: { id: number; task_id: string; method: string; payload: string; created_at: string }[]
   memos: Memo[]
+  residents: ResidentBot[]
   settings: Settings
+  compaction: CompactionState
+  /** 主对话长期记忆（与常驻 Bot 的记忆、备忘、任务分开） */
+  memory: BotMemory
   seq: { message: number; event: number }
 }
 
@@ -96,13 +126,26 @@ export class LotStore {
       tasks: [],
       task_events: [],
       memos: [],
+      residents: [],
       settings: this.migrateLegacySettings(),
+      compaction: { summary: null, watermark: null, last_run_at: null },
+      memory: emptyMemory(),
       seq: { message: 1, event: 1 }
     }
     try {
       const parsed = JSON.parse(readFileSync(this.file(), 'utf-8')) as Partial<DbShape>
-      // 字段级合并：旧版本数据文件可能缺少新增字段
-      return { ...fresh, ...parsed, seq: { ...fresh.seq, ...parsed.seq } }
+      // 字段级合并：旧版本数据文件可能缺少新增字段；缺 compaction/memory 时视为尚未压缩
+      return {
+        ...fresh,
+        ...parsed,
+        residents: Array.isArray(parsed.residents) ? parsed.residents : [],
+        compaction: { ...fresh.compaction, ...parsed.compaction },
+        memory:
+          parsed.memory && Array.isArray(parsed.memory.facts) && Array.isArray(parsed.memory.events)
+            ? parsed.memory
+            : fresh.memory,
+        seq: { ...fresh.seq, ...parsed.seq }
+      }
     } catch {
       return fresh
     }
@@ -269,5 +312,104 @@ export class LotStore {
       m.reminded = true
       this.flush()
     }
+  }
+
+  // ---- 空闲压缩与长期记忆（idle-context-compaction） ----
+
+  getCompaction(): CompactionState {
+    return this.db.compaction
+  }
+
+  getLongTermMemory(): BotMemory {
+    return this.db.memory
+  }
+
+  /** 水位之后、尚未纳入摘要的用户/助手文本（不含任务卡片和工具消息）。 */
+  listUnsummarizedTexts(conversationId: string = DEFAULT_CONVERSATION): Message[] {
+    const watermark = this.db.compaction.watermark ?? 0
+    return this.db.messages.filter(
+      (m) =>
+        m.conversation_id === conversationId &&
+        m.id > watermark &&
+        m.kind === 'text' &&
+        (m.role === 'user' || m.role === 'assistant')
+    )
+  }
+
+  /**
+   * 压缩成功后落盘：替换摘要、把水位推进到本次纳入的最后一条消息，并合并长期记忆。
+   * 不删除也不改写任何已存消息。一次最多写入 8 条记忆；事实超过 12 条时丢掉重要度最低的。
+   * 这里只存摘要文本和记忆，不保存任务或备忘的副本。
+   */
+  applyCompaction(input: {
+    summary: string
+    throughMessageId: number
+    facts?: { text: string; importance: number }[]
+    events?: string[]
+  }): void {
+    const summary = input.summary.trim()
+    if (!summary) return
+    const watermark = Math.max(this.db.compaction.watermark ?? 0, input.throughMessageId)
+    this.db.compaction = { summary, watermark, last_run_at: new Date().toISOString() }
+    let memory = this.db.memory
+    let budget = MEMORY_WRITE_CAP
+    for (const f of input.facts ?? []) {
+      if (budget <= 0) break
+      memory = withFact(memory, f.text, f.importance, new Date().toISOString())
+      budget--
+    }
+    for (const e of input.events ?? []) {
+      if (budget <= 0) break
+      memory = withEvent(memory, e, new Date().toISOString())
+      budget--
+    }
+    this.db.memory = memory
+    this.flush()
+  }
+
+  // ---- 常驻 Bot（与主对话记忆、临时任务分开） ----
+
+  createResident(name: string): ResidentBot {
+    const bot: ResidentBot = {
+      id: randomUUID(),
+      name: name.trim().slice(0, 24) || 'Bot',
+      created_at: new Date().toISOString(),
+      memory: emptyMemory()
+    }
+    this.db.residents.push(bot)
+    this.flush()
+    return bot
+  }
+
+  listResidents(): ResidentBot[] {
+    return this.db.residents
+  }
+
+  getResident(id: string): ResidentBot | null {
+    return this.db.residents.find((bot) => bot.id === id) ?? null
+  }
+
+  addResidentFact(id: string, text: string, importance = 1): void {
+    const bot = this.getResident(id)
+    if (!bot || !text.trim()) return
+    bot.memory = withFact(bot.memory, text.trim(), importance, new Date().toISOString())
+    this.flush()
+  }
+
+  addResidentEvent(id: string, text: string): void {
+    const bot = this.getResident(id)
+    if (!bot || !text.trim()) return
+    bot.memory = withEvent(bot.memory, text.trim(), new Date().toISOString())
+    this.flush()
+  }
+
+  /**
+   * 发给执行宿主的正文。临时任务原样返回，不附带任何人设或主对话记忆。
+   * 常驻 Bot 被叫醒时，只附上它自己的事实和事件。
+   */
+  executionPrompt(task: Task): string {
+    if (!task.resident_bot_id) return task.instruction
+    const bot = this.getResident(task.resident_bot_id)
+    return composeResidentInstruction(task.instruction, bot?.memory ?? null)
   }
 }
