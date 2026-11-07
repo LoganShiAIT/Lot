@@ -303,6 +303,13 @@ export class ControlServer {
   }
 }
 
+const LOCALLY_STOPPABLE = new Set(['queued', 'running', 'needs_input', 'pending_check'])
+
+/** 没有执行端回合时，只把尚未结束的任务标成停止，不改写已经完成或失败的记录。 */
+export function statusAfterLocalStop(status: string): string {
+  return LOCALLY_STOPPABLE.has(status) ? 'stopped' : status
+}
+
 /** 停止回执只描述电脑上已经写下的状态。执行中的任务在回执到来前不能叫已停止。 */
 export function stopReceipt(before: string, after: string | undefined): { confirmed: boolean; message: string } {
   if (after === 'stopped' && (before === 'queued' || before === 'pending_check')) {

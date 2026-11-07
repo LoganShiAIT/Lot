@@ -9,6 +9,28 @@ function tempStore(): LotStore {
   return new LotStore(mkdtempSync(join(tmpdir(), 'lot-store-')))
 }
 
+test('坏掉的记录和序号不会让下一次写入崩掉，删除备忘不删已经写下的对话', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lot-corrupt-'))
+  writeFileSync(
+    join(dir, 'lot-data.json'),
+    JSON.stringify({
+      memos: [null, { id: 'keep', content: '还在', status: 'active', source: 'manual', reminded: false, created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' }],
+      messages: [null, { id: 3, conversation_id: 'default', role: 'user', content: '旧对话', kind: 'text', memo_id: 'keep', created_at: '2026-11-01T00:00:00.000Z' }],
+      seq: { message: 'nope', event: -1 }
+    })
+  )
+  const store = new LotStore(dir)
+  assert.equal(store.listMemos().length, 1)
+  assert.equal(store.addMemo('新的', { source: 'manual' }).content, '新的')
+  const added = store.addMessage('default', 'user', '序号恢复后的消息')
+  assert.equal(Number.isInteger(added.id), true)
+  assert.ok(added.id > 0)
+  assert.equal(store.deleteMemo('keep'), true)
+  assert.equal(store.getMemo('keep'), null)
+  assert.equal(store.linksForMemo('keep').messages[0]?.excerpt, '旧对话')
+  assert.equal(store.listMemos().some((m) => m.id === 'keep'), false)
+})
+
 test('旧数据缺少 memos 与 devices 时仍能打开，并补上默认远程开关', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lot-legacy-'))
   writeFileSync(

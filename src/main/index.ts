@@ -7,7 +7,7 @@ import { CodexManager } from './codex/manager'
 import { CodexAppServer } from './codex/appServer'
 import { trayIconPng } from './utils/icon'
 import { pairHostForDisplay, quitWhenLastWindowCloses, remoteBindHost, usesMacAppMenu } from './platform'
-import { ControlServer } from './remote/controlServer'
+import { ControlServer, statusAfterLocalStop } from './remote/controlServer'
 
 if (process.env.LOT_USER_DATA) {
   app.setPath('userData', process.env.LOT_USER_DATA)
@@ -187,8 +187,11 @@ async function applyRemote() {
       const task = store.getTask(id)
       if (!task) throw new Error('任务不存在')
       if (!task.thread_id || !task.turn_id) {
-        const updated = store.updateTask(id, { status: 'stopped' })
-        if (updated) send('task:update', updated)
+        const next = statusAfterLocalStop(task.status)
+        if (next !== task.status) {
+          const updated = store.updateTask(id, { status: next as Task['status'] })
+          if (updated) send('task:update', updated)
+        }
         return
       }
       await codex.stop(id)

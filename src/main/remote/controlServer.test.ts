@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { LotStore } from '../store/store'
-import { ControlServer, stopReceipt } from './controlServer'
+import { ControlServer, statusAfterLocalStop, stopReceipt } from './controlServer'
 
 const SECRET = 'sk-test-SHOULD-NOT-LEAK'
 
@@ -366,6 +366,42 @@ test('备忘重复提交不新增，关联发送不自动完成，聊天失败�
     assert.equal(missing.status, 202)
     assert.equal(missing.json?.memoId, null)
     assert.equal(seen, '')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('配对失败有次数上限，浏览器拿不到跨站读取头，完成的任务不会被无回合停止改写', async () => {
+  assert.equal(statusAfterLocalStop('completed'), 'completed')
+  assert.equal(statusAfterLocalStop('failed'), 'failed')
+  assert.equal(statusAfterLocalStop('queued'), 'stopped')
+  let now = Date.parse('2026-11-07T12:00:00Z')
+  const { server } = boot({ now: () => now })
+  await server.start()
+  try {
+    const port = server.listeningPort()
+    const code = server.issuePairCode().code
+    for (let i = 0; i < 8; i++) {
+      const wrong = await call(port, '/v1/pair', { method: 'POST', body: { code: '00000000' } })
+      assert.equal(wrong.status, 401)
+      assert.equal(wrong.text.includes(code), false)
+    }
+    const blocked = await call(port, '/v1/pair', { method: 'POST', body: { code } })
+    assert.equal(blocked.status, 429)
+    now += 60_000
+    const headers = new Headers()
+    const paired = await fetch(`http://127.0.0.1:${port}/v1/pair`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+      body: JSON.stringify({ code })
+    })
+    assert.equal(paired.status, 200)
+    assert.equal(paired.headers.get('access-control-allow-origin'), null)
+    const token = String((await paired.json() as { token: string }).token)
+    headers.set('authorization', `Bearer ${token}`)
+    const status = await fetch(`http://127.0.0.1:${port}/v1/status?token=${encodeURIComponent(token)}`, { headers })
+    assert.equal(status.status, 200)
+    assert.equal((await status.text()).includes(token), false)
   } finally {
     await server.stop()
   }

@@ -138,6 +138,15 @@ export function mergeSettings(prev: Settings, patch: Partial<Settings>): Setting
 
 const DEFAULT_CONVERSATION = 'default'
 
+function objectRecords<T>(value: unknown): T[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is T => !!item && typeof item === 'object')
+}
+
+function nonNegativeInt(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback
+}
+
 export class LotStore {
   private db: DbShape
   constructor(private dir: string) {
@@ -167,10 +176,16 @@ export class LotStore {
       return {
         ...fresh,
         ...parsed,
-        memos: Array.isArray(parsed.memos) ? parsed.memos : fresh.memos,
-        devices: Array.isArray(parsed.devices) ? parsed.devices : fresh.devices,
+        messages: parsed.messages === undefined ? fresh.messages : objectRecords(parsed.messages),
+        tasks: parsed.tasks === undefined ? fresh.tasks : objectRecords(parsed.tasks),
+        task_events: parsed.task_events === undefined ? fresh.task_events : objectRecords(parsed.task_events),
+        memos: parsed.memos === undefined ? fresh.memos : objectRecords(parsed.memos),
+        devices: parsed.devices === undefined ? fresh.devices : objectRecords(parsed.devices),
         settings: normalizeSettings(parsed.settings ?? fresh.settings),
-        seq: { ...fresh.seq, ...(parsed.seq ?? {}) }
+        seq: {
+          message: nonNegativeInt(parsed.seq?.message, fresh.seq.message),
+          event: nonNegativeInt(parsed.seq?.event, fresh.seq.event)
+        }
       }
     } catch {
       return fresh
