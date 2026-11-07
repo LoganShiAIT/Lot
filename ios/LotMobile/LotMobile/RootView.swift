@@ -25,12 +25,12 @@ struct PairingView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("在电脑的 Lot 里打开「手机」，启用控制后再生成配对码。这里只保存设备令牌，不保存模型密钥。")
+                    Text("在电脑的 Lot 里打开「手机」，先启用控制，再打开「允许局域网」。屏幕上会出现类似 192.168.1.20 的地址和端口，把这两项填到下面。127.0.0.1 是电脑自己，填到手机上会连到手机自己。配对码在电脑上生成，大约 5 分钟、用一次。令牌存在手机钥匙串，模型密钥不会到手机。连接是局域网明文 HTTP，只适合你信任的 Wi-Fi。")
                         .font(.footnote)
                         .foregroundStyle(LotColor.ink.opacity(0.7))
                 }
                 Section("这台电脑") {
-                    TextField("局域网地址", text: $session.host)
+                    TextField("电脑上显示的地址，例如 192.168.1.20", text: $session.host)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("端口", text: $session.port)
@@ -45,7 +45,7 @@ struct PairingView: View {
                 Section {
                     Button(session.busy ? "正在配对…" : "配对") { Task { await session.pair() } }
                         .disabled(session.busy)
-                    Button("先看演示界面") { session.enterDemo() }
+                    Button("只看演示，不连接电脑") { session.enterDemo() }
                 }
             }
             .navigationTitle("连接 Lot")
@@ -61,12 +61,19 @@ struct ConnectedView: View {
     var body: some View {
         VStack(spacing: 0) {
             if session.isDemo {
-                Text("演示数据 · 没有连接你的电脑")
+                Text("演示数据 · 没有连接电脑 · 不会发送请求")
                     .font(.footnote.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
                     .background(LotColor.demo)
-            } else if let banner = session.banner {
+            } else {
+                Text("未加密 HTTP · 只连接你填写的那台电脑")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+            }
+            if !session.isDemo, let banner = session.banner {
                 Text(banner)
                     .font(.footnote)
                     .frame(maxWidth: .infinity)
@@ -134,7 +141,7 @@ struct MemoPhoneView: View {
                     }
                 }
             }
-            .navigationTitle("备忘")
+            .navigationTitle(session.isDemo ? "备忘 · 未连接" : "备忘")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { disconnect }
             }
@@ -171,7 +178,7 @@ struct ConversationPhoneView: View {
                 }
                 .listStyle(.plain)
                 HStack {
-                    TextField(session.status?.allowPhoneChat == false && !session.isDemo ? "发消息未授权" : "发到主对话", text: $draft)
+                    TextField(session.isDemo ? "演示不会发到电脑" : (session.status?.allowPhoneChat == false ? "发消息未授权" : "发到主对话"), text: $draft)
                         .textFieldStyle(.roundedBorder)
                     Button("发送") {
                         let text = draft
@@ -182,7 +189,7 @@ struct ConversationPhoneView: View {
                 }
                 .padding(12)
             }
-            .navigationTitle("主对话")
+            .navigationTitle(session.isDemo ? "主对话 · 未连接" : "主对话")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(session.isDemo ? "离开演示" : "断开") { session.disconnect() } } }
             .refreshable { await session.refresh() }
         }
@@ -211,7 +218,7 @@ struct TasksPhoneView: View {
                 }
                 .padding(.vertical, 4)
             }
-            .navigationTitle("执行进度")
+            .navigationTitle(session.isDemo ? "执行进度 · 未连接" : "执行进度")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(session.isDemo ? "离开演示" : "断开") { session.disconnect() } } }
             .refreshable { await session.refresh() }
             .overlay {

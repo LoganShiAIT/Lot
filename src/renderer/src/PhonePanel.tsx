@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react'
 import type { RemoteStatus } from './types'
 
+function addressHint(status: RemoteStatus): string {
+  const listening = status.running ? '正在监听。' : '还没有开始监听。'
+  if (!status.enabled) return `${listening}手机控制默认关闭。`
+  if (!status.allowLan) {
+    return `${listening}现在只监听 127.0.0.1，端口 ${status.port}。这是电脑自己，手机填这个地址会连到手机自己，所以连不上。要给手机用，请打开「允许局域网」。`
+  }
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(status.displayHost)) {
+    return `${listening}已经对局域网开放，但没有找到可填写的 IPv4。请确认电脑连着 Wi-Fi，虚拟网卡上的地址不会拿来显示。`
+  }
+  return `${listening}在手机地址栏填写 ${status.displayHost}，端口填 ${status.port}。不要填 127.0.0.1。这条连接没有加密，只适合你自己的 Wi-Fi。`
+}
+
 const EMPTY: RemoteStatus = {
   running: false,
   host: '127.0.0.1',
@@ -60,11 +72,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
       <label className="check"><input type="checkbox" checked={status.allowLan} disabled={busy || !status.enabled} onChange={(e) => void save({ allowLan: e.target.checked })} />允许局域网（同一可信网络上的手机）</label>
       <label className="check"><input type="checkbox" checked={status.allowPhoneChat} disabled={busy || !status.enabled} onChange={(e) => void save({ allowPhoneChat: e.target.checked })} />允许手机发消息</label>
       <label className="check"><input type="checkbox" checked={status.allowPhoneDelegate} disabled={busy || !status.enabled || !status.allowPhoneChat} onChange={(e) => void save({ allowPhoneDelegate: e.target.checked })} />允许手机发起执行（「帮我做」才会交给 Codex）</label>
-      <div className="phone-status">
-        <span>{status.running ? '正在监听' : '未监听'}</span>
-        <span>手机填写 {status.displayHost}:{status.port}</span>
-        {!status.allowLan && <span>当前地址仅本机可用</span>}
-      </div>
+      <p className="phone-status">{addressHint(status)}</p>
       {status.error && <div className="task-error">{status.error}</div>}
       <div className="phone-actions">
         <button className="primary" disabled={!status.running || busy} onClick={() => void issue()}>生成配对码</button>

@@ -149,6 +149,153 @@ test('未允许手机发消息时不会调用对话处理', async () => {
   }
 })
 
+test('畸形输入、越权、断线重连，以及关掉开关后旧令牌不能继续发消息或执行', async () => {
+  const secret = SECRET
+  let chats: string[] = []
+  let now = Date.parse('2026-11-07T12:00:00Z')
+  const { store, server } = boot({
+    chat: true,
+    delegate: true,
+    now: () => now,
+    onChat: async (text) => {
+      chats.push(text)
+      if (text.includes('炸一下')) throw new Error(secret)
+    }
+  })
+  await server.start()
+  const port = server.listeningPort()
+  let tokenB = ''
+  try {
+    assert.match(server.boundAddress() ?? '', /127\.0\.0\.1/)
+    const code = server.issuePairCode().code
+    const badShape = await call(port, '/v1/pair', { method: 'POST', body: { code: 12345678, allowPhoneDelegate: true } })
+    assert.equal(badShape.status, 401)
+    const first = await call(port, '/v1/pair', { method: 'POST', body: { code, deviceName: '甲' } })
+    const tokenA = String(first.json?.token)
+    const again = await call(port, '/v1/pair', { method: 'POST', body: { code } })
+    assert.equal(again.status, 401)
+
+    const status = await call(port, '/v1/status', { token: tokenA })
+    assert.equal(status.text.includes(code), false)
+    assert.equal(status.text.includes(secret), false)
+    const byQuery = await call(port, `/v1/memos?access_token=${encodeURIComponent(tokenA)}`)
+    assert.equal(byQuery.status, 401)
+
+    const broken = await fetch(`http://127.0.0.1:${port}/v1/memos`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tokenA}`, 'content-type': 'application/json' },
+      body: '{'
+    })
+    assert.equal(broken.status, 400)
+    assert.equal((await broken.text()).includes(secret), false)
+    const arrayBody = await fetch(`http://127.0.0.1:${port}/v1/memos`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tokenA}`, 'content-type': 'application/json' },
+      body: '[1]'
+    })
+    assert.equal(arrayBody.status, 400)
+    const huge = await fetch(`http://127.0.0.1:${port}/v1/memos`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tokenA}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ content: 'x'.repeat(40_000) })
+    })
+    assert.equal(huge.status, 413)
+
+    const empty = await call(port, '/v1/memos', { method: 'POST', token: tokenA, body: { content: '  ' } })
+    assert.equal(empty.status, 400)
+    const badDue = await call(port, '/v1/memos', { method: 'POST', token: tokenA, body: { content: '不会写入', dueAt: '明天' } })
+    assert.equal(badDue.status, 400)
+    assert.equal(store.listMemos().some((m) => m.content === '不会写入'), false)
+    const created = await call(port, '/v1/memos', { method: 'POST', token: tokenA, body: { content: '带钥匙' } })
+    const memoId = String((created.json?.memo as { id: string }).id)
+    assert.equal((await call(port, `/v1/memos/${memoId}/complete`, { method: 'POST', token: tokenA })).status, 200)
+    assert.equal((await call(port, `/v1/memos/${memoId}/reopen`, { method: 'POST', token: tokenA })).status, 200)
+    assert.equal(store.listMemos().find((m) => m.id === memoId)?.status, 'active')
+    assert.equal((await call(port, '/v1/memos/no-such/complete', { method: 'POST', token: tokenA })).status, 404)
+    assert.equal((await call(port, '/v1/memos/..%2F..%2Fetc/complete', { method: 'POST', token: tokenA })).status, 404)
+    assert.equal((await call(port, '/v1/exec', { method: 'POST', token: tokenA, body: { cmd: 'id' } })).status, 404)
+    assert.equal((await call(port, '/v1/settings', { token: tokenA })).status, 404)
+
+    const listed = await call(port, '/v1/memos', { token: tokenA })
+    assert.equal(listed.text.includes('带钥匙'), true)
+    assert.equal(listed.text.includes(secret), false)
+
+    const delegated = await call(port, '/v1/chat', { method: 'POST', token: tokenA, body: { text: '  帮我做：列目录' } })
+    assert.equal(delegated.status, 202)
+    assert.deepEqual(chats, ['帮我做：列目录'])
+    const leaked = await call(port, '/v1/chat', { method: 'POST', token: tokenA, body: { text: '炸一下' } })
+    assert.equal(leaked.status, 500)
+    assert.equal(leaked.text.includes(secret), false)
+
+    const codeB = server.issuePairCode().code
+    const second = await call(port, '/v1/pair', { method: 'POST', body: { code: codeB, deviceName: '乙' } })
+    tokenB = String(second.json?.token)
+    assert.equal((await call(port, '/v1/memos', { token: tokenB })).status, 200)
+    store.revokeDevice(String(first.json?.deviceId))
+    assert.equal((await call(port, '/v1/memos', { token: tokenA })).status, 401)
+    assert.equal((await call(port, '/v1/memos', { token: tokenB })).status, 200)
+  } finally {
+    await server.stop()
+  }
+
+  await assert.rejects(call(port, '/v1/memos', { token: 'after-stop' }))
+  chats.length = 0
+  const restarted = new ControlServer({
+    store,
+    host: '127.0.0.1',
+    port,
+    allowPhoneChat: false,
+    allowPhoneDelegate: false,
+    now: () => now,
+    onChat: async (text) => {
+      chats.push(text)
+    }
+  })
+  await restarted.start()
+  try {
+    const still = await call(port, '/v1/memos', { token: tokenB })
+    assert.equal(still.status, 200)
+    assert.equal(still.text.includes('带钥匙'), true)
+    const chat = await call(port, '/v1/chat', { method: 'POST', token: tokenB, body: { text: '帮我做：删掉' } })
+    assert.equal(chat.status, 403)
+    assert.equal(chat.json?.error, 'phone_chat_disabled')
+    assert.equal(chats.length, 0)
+  } finally {
+    await restarted.stop()
+  }
+
+  const chatOnly = new ControlServer({
+    store,
+    host: '127.0.0.1',
+    port: 0,
+    allowPhoneChat: true,
+    allowPhoneDelegate: false,
+    onChat: async (text) => {
+      chats.push(text)
+    }
+  })
+  await chatOnly.start()
+  try {
+    const token = tokenB
+    const blocked = await call(chatOnly.listeningPort(), '/v1/chat', {
+      method: 'POST',
+      token,
+      body: { text: '帮我做：写文件' }
+    })
+    assert.equal(blocked.status, 403)
+    assert.equal(blocked.json?.error, 'phone_delegate_disabled')
+    const allowed = await call(chatOnly.listeningPort(), '/v1/chat', {
+      method: 'POST',
+      token,
+      body: { text: '只是问一句' }
+    })
+    assert.equal(allowed.status, 202)
+    assert.deepEqual(chats, ['只是问一句'])
+  } finally {
+    await chatOnly.stop()
+  }
+})
+
 test('配对码过期、停止任务只走注入的处理函数', async () => {
   let now = Date.parse('2026-11-07T00:00:00Z')
   let stopped = ''

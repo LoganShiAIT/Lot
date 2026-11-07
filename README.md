@@ -16,5 +16,6 @@
 | [工作项](HandoffDocs/tasks/personal-agent-desktop-v1/tasks.md) | 后续工作拆分与当前进度 |
 | [任务记录](HandoffDocs/tasks/personal-agent-desktop-v1/task.md) | 规划状态、文档归属与执行绑定 |
 | [W-02 验证记录](HandoffDocs/tasks/personal-agent-desktop-v1/verify-w02-windows.md) | Windows 端 Codex app-server 实测协议要点与验证结论 |
+| [手机与 Mac 原型说明](HandoffDocs/tasks/personal-agent-desktop-v1/verify-phone-mac.md) | 功能、最短验收、已测与未测、安全限制 |
 
 规划文档通过私有 GitHub 仓库 [LoganShiAIT/Lot](https://github.com/LoganShiAIT/Lot) 进行版本管理。首版覆盖 macOS 与 Windows 双端：同一套 Electron + TypeScript 代码，Windows 端先行开发与验收，Mac 端阶段性适配复验。iOS App 仍为后续目标。

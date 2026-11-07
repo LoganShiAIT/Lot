@@ -34,7 +34,7 @@ final class Session: ObservableObject {
     func enterDemo() {
         mode = .demo
         token = nil
-        banner = "演示数据 · 没有连接你的电脑"
+        banner = "演示数据 · 没有连接你的电脑，这里的操作不会发到电脑"
         status = StatusDTO(app: "Lot", version: "demo", platform: "demo", modelConfigured: false, allowPhoneChat: true, allowPhoneDelegate: false, activeTasks: 1)
         memos = DemoData.memos
         messages = DemoData.messages
@@ -60,19 +60,26 @@ final class Session: ObservableObject {
         do {
             let paired: PairDTO = try await client.post("/v1/pair", body: ["code": code.trimmingCharacters(in: .whitespaces), "deviceName": deviceName])
             token = paired.token
-            KeychainStore.save(account: "device", secret: paired.token)
+            let stored = KeychainStore.save(account: "device", secret: paired.token)
             defaults.set(host, forKey: "lot.host")
             defaults.set(port, forKey: "lot.port")
             defaults.set(deviceName, forKey: "lot.deviceName")
             mode = .live
             banner = nil
             await refresh()
+            if !stored && banner == nil {
+                banner = "已配对，但令牌没能写入钥匙串。这次打开期间还能用，完全退出 App 后要重新配对。"
+            }
         } catch {
             banner = error.localizedDescription
         }
     }
 
     func refresh() async {
+        if mode == .demo {
+            banner = "演示模式没有连接电脑，下拉也不会同步。"
+            return
+        }
         guard mode == .live, let client = makeClient(includeToken: true) else { return }
         do {
             async let status: StatusDTO = try client.get("/v1/status")
@@ -85,8 +92,12 @@ final class Session: ObservableObject {
             self.tasks = try await tasks.tasks
             banner = nil
         } catch {
+            if case LotClientError.http(401, let message) = error {
+                disconnect()
+                banner = message.isEmpty ? "电脑已拒绝这台手机，请重新配对。" : message
+                return
+            }
             banner = error.localizedDescription
-            if case LotClientError.http(401, _) = error { disconnect() }
         }
     }
 
@@ -169,13 +180,61 @@ final class Session: ObservableObject {
     }
 
     private func makeClient(includeToken: Bool) -> LotClient? {
-        let trimmedHost = host.trimmingCharacters(in: .whitespaces)
-        guard !trimmedHost.isEmpty, let portNumber = Int(port), let url = URL(string: "http://\(trimmedHost):\(portNumber)") else {
-            banner = "填写电脑的局域网地址和端口"
+        if mode == .demo {
+            banner = "演示模式没有连接电脑，也不会发送请求。"
             return nil
         }
-        return LotClient(base: url, token: includeToken ? token : nil)
+        switch interpretPhoneAddress(rawHost: host, rawPort: port) {
+        case .failure(let message):
+            banner = message
+            return nil
+        case .success(let endpoint):
+            guard let url = URL(string: "http://\(endpoint.host):\(endpoint.port)") else {
+                banner = "地址无法识别。请填电脑上显示的局域网地址，例如 192.168.1.20"
+                return nil
+            }
+            return LotClient(base: url, token: includeToken ? token : nil)
+        }
     }
+}
+
+/// 与 src/main/platform.ts 的 interpretPhoneAddress 使用同一组规则。
+func interpretPhoneAddress(rawHost: String, rawPort: String) -> Result<(host: String, port: Int), String> {
+    var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+    var portText = rawPort.trimmingCharacters(in: .whitespacesAndNewlines)
+    if host.isEmpty { return .failure("填写电脑上显示的局域网地址，例如 192.168.1.20") }
+    let lower = host.lowercased()
+    if lower.hasPrefix("https://") {
+        return .failure("手机控制是局域网明文 HTTP，没有 https。请填电脑上显示的地址。")
+    }
+    if lower.hasPrefix("http://") { host = String(host.dropFirst("http://".count)) }
+    host = host.split(separator: "/").first.map(String.init) ?? ""
+    host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let colon = host.lastIndex(of: ":"),
+       host[host.index(after: colon)...].allSatisfy(\.isNumber),
+       host.distance(from: host.index(after: colon), to: host.endIndex) <= 5,
+       !host.contains("]") {
+        let embedded = String(host[host.index(after: colon)...])
+        let bare = String(host[..<colon])
+        if portText.isEmpty || portText == embedded {
+            host = bare
+            portText = embedded
+        } else {
+            return .failure("地址里已经有端口 \(embedded)。地址栏只填 \(bare)，端口栏填 \(embedded)。")
+        }
+    }
+    let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+    if host.isEmpty || ["127.0.0.1", "localhost", "0.0.0.0", "::1"].contains(name) || name.hasPrefix("127.") {
+        return .failure("127.0.0.1 是手机自己，不是你的电脑。请在电脑上打开「允许局域网」，再填写那里显示的地址。")
+    }
+    if host.contains(where: \.isWhitespace) {
+        return .failure("地址无法识别。请填电脑上显示的局域网地址，例如 192.168.1.20")
+    }
+    let port = Int(portText.isEmpty ? "47321" : portText) ?? -1
+    if port < 1 || port > 65535 {
+        return .failure("端口应是 1 到 65535。电脑上的默认端口是 47321")
+    }
+    return .success((host: host, port: port))
 }
 
 enum DemoData {

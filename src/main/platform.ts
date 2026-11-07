@@ -14,13 +14,78 @@ export function usesMacAppMenu(platform: NodeJS.Platform = process.platform): bo
   return platform === 'darwin'
 }
 
+const VIRTUAL_IFACE = /^(lo|docker|br-|veth|vmnet|vboxnet|utun|awdl|llw|tun|tap|wg|zt|tailscale|vethernet|loopback)/i
+const VIRTUAL_HINT = /wsl|hyper-v|virtualbox|vmware|docker/i
+
+function skipIface(name: string): boolean {
+  return VIRTUAL_IFACE.test(name) || VIRTUAL_HINT.test(name)
+}
+
+function isPrivateLan(address: string): boolean {
+  const parts = address.split('.').map((n) => Number(n))
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false
+  if (parts[0] === 10) return true
+  if (parts[0] === 192 && parts[1] === 168) return true
+  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true
+  return false
+}
+
+/** 给手机看的 IPv4。跳过 docker / 虚拟网卡，优先普通局域网地址。 */
 export function lanIPv4(list: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces()): string | null {
-  for (const entries of Object.values(list)) {
+  const found: { address: string; privateLan: boolean }[] = []
+  for (const [name, entries] of Object.entries(list)) {
+    if (skipIface(name)) continue
     for (const entry of entries ?? []) {
-      if (entry.family === 'IPv4' && !entry.internal) return entry.address
+      const family = String(entry.family)
+      if (family !== 'IPv4' && family !== '4') continue
+      if (entry.internal) continue
+      found.push({ address: entry.address, privateLan: isPrivateLan(entry.address) })
     }
   }
-  return null
+  return found.find((item) => item.privateLan)?.address ?? found[0]?.address ?? null
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '0.0.0.0', '::1'])
+
+export type PhoneAddress =
+  | { ok: true; host: string; port: number }
+  | { ok: false; message: string }
+
+/**
+ * 手机端地址栏规则。Swift 的 interpretPhoneAddress 与这里保持同一组例子，
+ * 见 src/main/platform.test.ts。
+ */
+export function interpretPhoneAddress(rawHost: string, rawPort: string): PhoneAddress {
+  let host = rawHost.trim()
+  let portText = rawPort.trim()
+  if (!host) return { ok: false, message: '填写电脑上显示的局域网地址，例如 192.168.1.20' }
+  const lower = host.toLowerCase()
+  if (lower.startsWith('https://')) {
+    return { ok: false, message: '手机控制是局域网明文 HTTP，没有 https。请填电脑上显示的地址。' }
+  }
+  if (lower.startsWith('http://')) host = host.slice('http://'.length)
+  host = (host.split('/')[0] ?? '').trim()
+  const colon = host.lastIndexOf(':')
+  if (colon > 0 && /^\d{1,5}$/.test(host.slice(colon + 1)) && !host.includes(']')) {
+    const embedded = host.slice(colon + 1)
+    const bare = host.slice(0, colon)
+    if (!portText || portText === embedded) {
+      host = bare
+      portText = embedded
+    } else {
+      return { ok: false, message: `地址里已经有端口 ${embedded}。地址栏只填 ${bare}，端口栏填 ${embedded}。` }
+    }
+  }
+  const name = host.toLowerCase().replace(/^\[|\]$/g, '')
+  if (!host || LOOPBACK_HOSTS.has(name) || name.startsWith('127.')) {
+    return { ok: false, message: '127.0.0.1 是手机自己，不是你的电脑。请在电脑上打开「允许局域网」，再填写那里显示的地址。' }
+  }
+  if (/\s/.test(host)) return { ok: false, message: '地址无法识别。请填电脑上显示的局域网地址，例如 192.168.1.20' }
+  const port = Number(portText || '47321')
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { ok: false, message: '端口应是 1 到 65535。电脑上的默认端口是 47321' }
+  }
+  return { ok: true, host, port }
 }
 
 /** 配对说明里给手机看的地址。回环模式不能从另一台设备访问。 */

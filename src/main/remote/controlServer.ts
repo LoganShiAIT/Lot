@@ -76,6 +76,13 @@ export class ControlServer {
     return this.port
   }
 
+  /** 实际绑定地址。回环模式下应是 127.0.0.1，而不是 0.0.0.0。 */
+  boundAddress(): string | null {
+    const addr = this.http?.address()
+    if (addr && typeof addr === 'object') return addr.address
+    return null
+  }
+
   start(): Promise<void> {
     if (this.http) return Promise.resolve()
     return new Promise((resolve, reject) => {
@@ -197,9 +204,17 @@ export class ControlServer {
 
       return json(res, 404, { error: 'not_found', message: '没有这个接口' })
     } catch (err) {
-      const message = err instanceof Error && err.message === 'too_large' ? '请求体过大' : '请求无法处理'
-      const code = err instanceof Error && err.message === 'too_large' ? 413 : err instanceof SyntaxError ? 400 : 500
-      if (!res.headersSent) json(res, code, { error: 'bad_request', message })
+      const tooLarge = err instanceof Error && err.message === 'too_large'
+      const message = tooLarge ? '请求体过大' : '请求无法处理'
+      const code = tooLarge ? 413 : err instanceof SyntaxError ? 400 : 500
+      if (!res.headersSent) {
+        try {
+          json(res, code, { error: 'bad_request', message })
+        } catch {
+          // 对端已经断开时不再抛出
+        }
+      }
+      req.destroy()
     }
   }
 
@@ -303,16 +318,26 @@ function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = []
     let size = 0
+    let settled = false
+    const fail = (err: Error): void => {
+      if (settled) return
+      settled = true
+      req.pause()
+      reject(err)
+    }
     req.on('data', (chunk: Buffer) => {
       size += chunk.length
       if (size > MAX_BODY) {
-        reject(new Error('too_large'))
-        req.destroy()
+        fail(new Error('too_large'))
         return
       }
-      chunks.push(chunk)
+      if (!settled) chunks.push(chunk)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-    req.on('error', reject)
+    req.on('end', () => {
+      if (settled) return
+      settled = true
+      resolve(Buffer.concat(chunks).toString('utf8'))
+    })
+    req.on('error', (err) => fail(err))
   })
 }

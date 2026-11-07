@@ -4,7 +4,8 @@ import Security
 enum KeychainStore {
     private static let service = "local.lot.mobile"
 
-    static func save(account: String, secret: String) {
+    @discardableResult
+    static func save(account: String, secret: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -13,7 +14,8 @@ enum KeychainStore {
         SecItemDelete(query as CFDictionary)
         var add = query
         add[kSecValueData as String] = Data(secret.utf8)
-        SecItemAdd(add as CFDictionary, nil)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     static func load(account: String) -> String? {

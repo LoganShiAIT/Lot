@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | W-12 | Mac 菜单、模板托盘图标、隐藏标题栏和关窗不退出。与 Windows 共用代码 | 代码已写。未在 macOS 上运行 |
 | W-13 | 备忘改为常驻栏：快速记录、搜索、未完成/逾期/已完成、完成与撤销 | 界面已接上现有存储。自动化覆盖存储，不管界面像素 |
-| W-14 | 电脑端本地控制服务 + iOS SwiftUI 工程。默认关闭，配对码一次性，令牌只存哈希，不下发 API Key，无 shell | 协议测试在 Node 里跑。Swift 工程未编译 |
+| W-14 | 电脑端本地控制服务 + iOS SwiftUI 工程。默认关闭，配对码一次性，令牌只存哈希，不下发 API Key，无 shell | 协议测试在 Node 里跑。Swift 工程未编译。范围和限制见 [verify-phone-mac.md](verify-phone-mac.md) |
 
 ## Execution Notes
 
