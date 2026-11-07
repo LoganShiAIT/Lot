@@ -27,7 +27,6 @@ const api = {
   getSettings: (): Promise<unknown> => ipcRenderer.invoke('settings:get'),
   saveSettings: (settings: unknown): Promise<boolean> => ipcRenderer.invoke('settings:save', settings),
   isModelConfigured: (): Promise<boolean> => ipcRenderer.invoke('model:configured'),
-  probeCodex: (): Promise<{ ok: boolean; detail: string }> => ipcRenderer.invoke('codex:probe'),
   listTasks: (): Promise<unknown[]> => ipcRenderer.invoke('task:list'),
   onTaskUpdate: (cb: (task: unknown) => void): (() => void) => {
     const listener = (_e: unknown, task: unknown) => cb(task)
@@ -37,6 +36,8 @@ const api = {
   appendTask: (taskId: string, text: string): Promise<{ ok: boolean; detail?: string }> =>
     ipcRenderer.invoke('task:append', taskId, text),
   stopTask: (taskId: string): Promise<{ ok: boolean; detail?: string }> => ipcRenderer.invoke('task:stop', taskId),
+  replyTask: (taskId: string, text: string): Promise<{ ok: boolean; detail?: string }> =>
+    ipcRenderer.invoke('task:reply', taskId, text),
   listMemos: (): Promise<unknown[]> => ipcRenderer.invoke('memo:list'),
   addMemo: (content: string, dueAt?: string): Promise<unknown> => ipcRenderer.invoke('memo:add', content, dueAt),
   completeMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:complete', id),

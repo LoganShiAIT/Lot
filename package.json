@@ -10,7 +10,8 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "verify:codex": "tsx scripts/verify-codex.ts"
+    "verify:codex": "tsx scripts/verify-codex.ts",
+    "verify:harness": "tsx scripts/verify-harness.ts"
   },
   "dependencies": {
     "react": "^18.3.1",

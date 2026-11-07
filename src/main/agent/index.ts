@@ -1,5 +1,5 @@
 // 个人 Agent v2（W-04/W-06/W-07）：
-// - 默认讨论；「先讨论/只读」约束本回合禁止委派；明确「帮我做/执行/委派」才创建 Codex 任务
+// - 默认讨论；「先讨论/只读」约束本回合禁止委派；明确「帮我做/执行/委派」才创建执行任务
 // - 只读工具（list_dir/read_file）随时可用，工具与任务结果不构成新授权
 import {
   streamChat,
@@ -11,13 +11,14 @@ import {
 } from '../models/openaiCompat'
 import { TOOL_DEFS, executeTool } from '../tools'
 import type { LotStore, Task } from '../store/store'
+import { extractWorkdir, resolveWorkdir } from '../harness/paths'
 
 const SYSTEM_PROMPT_BASE =
   '你是 Lot，用户的个人 Agent，运行在用户的 Windows 电脑上（后续同一套代码跑 Mac）。' +
   '规则：默认先讨论、直接回答；你可以调用只读工具（列目录/读文件）了解情况；' +
   '你内置备忘录系统：用户说「记一下/备忘/别忘了/提醒我…」时立即调用 create_memo（时间换算为 ISO 8601 绝对时间，含时区偏移，如 2026-10-28T09:00:00+08:00），' +
   '用户查询备忘时用 search_memos / list_memos，确认办完时用 complete_memo；' +
-  '涉及写文件、运行命令、编码任务时不要自己动手，告诉用户可以说「帮我做：…」交给 Codex 执行。' +
+  '涉及写文件、运行命令、编码任务时不要自己动手，告诉用户可以说「帮我做：…」交给执行模块。' +
   '回答简洁、如实，不确定就说不确定。'
 
 const DELEGATE_RE = /(帮我做|请执行|执行以下|执行任务|委派|交给\s?codex|去完成|跑一下这个任务)/i
@@ -51,7 +52,7 @@ export class Agent {
     return { baseUrl: m.baseUrl, model: m.model, apiKey: m.apiKey }
   }
 
-  /** 处理一轮用户消息。委派意图时创建 Codex 任务（taskCard 回调）并立即回复；否则走模型+工具循环。 */
+  /** 处理一轮用户消息。明确执行且未被「先讨论 / 只读」拦住时立刻返回任务卡片；否则走模型+工具循环。 */
   async chat(
     userText: string,
     emit: (e: AgentEvent) => void,
@@ -69,11 +70,13 @@ export class Agent {
 
     // 委派判定（W-07 入口）：明确执行意图且未被「先讨论」约束
     if (DELEGATE_RE.test(userText) && !DISCUSS_RE.test(userText)) {
-      const cwd = this.extractCwd(userText) ?? this.store.getSettings().codex?.cwd ?? process.cwd()
+      const settings = this.store.getSettings()
+      const named = extractWorkdir(userText)
+      const cwd = resolveWorkdir(named ?? settings.harness?.cwd ?? settings.codex?.cwd ?? process.cwd())
       const task = delegate(userText, cwd)
       this.store.addMessage('default', 'assistant', task.id, { kind: 'task-card', task_id: task.id })
       emit({ type: 'task_card', task })
-      const text = `已委派 Codex（${task.cwd}）：${task.instruction.slice(0, 120)}…\n任务卡片见上，进度与结果会实时更新；可继续聊其他事。`
+      const text = `已交给执行模块（${task.cwd}）：${task.instruction.slice(0, 120)}…\n任务卡片见上，进度与结果会实时更新；可以继续发送别的消息。`
       this.store.addMessage('default', 'assistant', text)
       emit({ type: 'delta', text })
       return
@@ -127,8 +130,4 @@ export class Agent {
       .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
   }
 
-  private extractCwd(text: string): string | null {
-    const m = text.match(/在\s+([A-Za-z]:\\[^\s，。；,;]+|~[/\\][^\s，。；,;]+)/)
-    return m ? m[1] : null
-  }
 }

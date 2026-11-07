@@ -17,20 +17,33 @@ export interface Message {
   created_at: string
 }
 
+export interface TaskQuestion {
+  id: string
+  question: string
+  header?: string
+  options?: { label: string }[]
+}
+
 export interface Task {
   id: string
   conversation_id: string
-  kind: 'codex'
+  kind: 'codex' | 'harness'
   title: string
   instruction: string
   cwd: string
   status: TaskStatus
   thread_id?: string
   turn_id?: string
+  session_id?: string
   model?: string
   progress?: string
   summary?: string
   error?: string
+  pending_kind?: 'question' | 'approval'
+  pending_prompt?: string
+  pending_rpc?: string
+  pending_approval_id?: string
+  pending_questions?: TaskQuestion[]
   created_at: string
   updated_at: string
 }
@@ -38,6 +51,7 @@ export interface Task {
 export interface Settings {
   model: { baseUrl: string; model: string; apiKey?: string } | null
   codex?: { cwd?: string }
+  harness?: { command?: string; cwd?: string }
 }
 
 export interface Memo {
@@ -178,7 +192,10 @@ export class LotStore {
     this.flush()
   }
 
-  /** 应用重启后恢复：上一次仍在运行/排队的任务标记待核对（AC-08） */
+  /**
+   * 重启后不重放指令。运行中的 Codex 任务、以及运行中或等待输入的 harness 任务都标为待核对。
+   * 这里只改状态，不为旧任务创建会话。
+   */
   markInterruptedOnStartup(): number {
     let n = 0
     for (const t of this.db.tasks) {

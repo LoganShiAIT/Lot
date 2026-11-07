@@ -9,6 +9,8 @@ interface Task {
   progress?: string
   summary?: string
   error?: string
+  pending_kind?: 'question' | 'approval'
+  pending_prompt?: string
   updated_at: string
 }
 
@@ -35,14 +37,18 @@ interface LotApi {
   onTool: (cb: (ev: { phase: string; name: string; args?: string; output?: string; ok?: boolean }) => void) => () => void
   onDone: (cb: () => void) => () => void
   onError: (cb: (msg: string) => void) => () => void
-  getSettings: () => Promise<{ model: { baseUrl: string; model: string; apiKey?: string } | null; codex?: { cwd?: string } }>
+  getSettings: () => Promise<{
+    model: { baseUrl: string; model: string; apiKey?: string } | null
+    codex?: { cwd?: string }
+    harness?: { command?: string; cwd?: string }
+  }>
   saveSettings: (settings: unknown) => Promise<boolean>
   isModelConfigured: () => Promise<boolean>
-  probeCodex: () => Promise<{ ok: boolean; detail: string }>
   listTasks: () => Promise<Task[]>
   onTaskUpdate: (cb: (task: Task) => void) => () => void
   appendTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
   stopTask: (taskId: string) => Promise<{ ok: boolean; detail?: string }>
+  replyTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
   listMemos: () => Promise<Memo[]>
   addMemo: (content: string, dueAt?: string) => Promise<unknown>
   completeMemo: (id: string) => Promise<unknown>
@@ -149,7 +155,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="header">
-        <div className="title">Lot <span className="sub">双端首版 · DeepSeek + Codex</span></div>
+        <div className="title">Lot <span className="sub">主对话 + 执行模块</span></div>
         <div className="actions">
           <span className={`dot ${modelReady ? 'ok' : 'warn'}`} />
           <span className="status-text">{modelReady ? '模型已配置' : '模型未配置'}</span>
@@ -165,7 +171,7 @@ export default function App() {
       <main className="messages">
         {messages.length === 0 && (
           <div className="empty">
-            开始对话。默认先讨论；说「帮我做：…」可把任务委派给 Codex（显示为任务卡片）。
+            开始对话。默认先讨论；说「帮我做：…」会把任务交给执行模块，并在这里显示任务卡片。
           </div>
         )}
         {messages.map((m, i) =>
@@ -184,7 +190,7 @@ export default function App() {
       <footer className="composer">
         <textarea
           value={input}
-          placeholder={streaming ? '回复中…（Codex 执行期间可继续聊天）' : '输入消息，Enter 发送；「帮我做：…」委派 Codex'}
+          placeholder={streaming ? '回复中…（执行期间仍可继续发送）' : '输入消息，Enter 发送；「帮我做：…」交给执行模块'}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -204,16 +210,18 @@ export default function App() {
 
 function TaskCard({ task }: { task?: Task }) {
   const [appendText, setAppendText] = useState('')
+  const [replyText, setReplyText] = useState('')
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState('')
   if (!task) return <div className="task-card">任务卡片（加载中…）</div>
-  const active = task.status === 'running' || task.status === 'queued'
+  const active = task.status === 'running' || task.status === 'queued' || task.status === 'needs_input'
+  const canAppend = task.status !== 'pending_check'
 
   const doAppend = async (): Promise<void> => {
     if (!appendText.trim()) return
     setBusy(true)
     const r = await window.lot.appendTask(task.id, appendText.trim())
-    setFeedback(r.ok ? '已追加到该任务' : `追加失败：${r.detail}`)
+    setFeedback(r.ok ? '已提交到该任务' : `追加失败：${r.detail}`)
     if (r.ok) setAppendText('')
     setBusy(false)
   }
@@ -225,6 +233,15 @@ function TaskCard({ task }: { task?: Task }) {
     setBusy(false)
   }
 
+  const doReply = async (text: string): Promise<void> => {
+    if (!text.trim()) return
+    setBusy(true)
+    const r = await window.lot.replyTask(task.id, text.trim())
+    setFeedback(r.ok ? '已送回该任务' : `回复失败：${r.detail}`)
+    if (r.ok) setReplyText('')
+    setBusy(false)
+  }
+
   return (
     <div className={`task-card st-${task.status}`}>
       <div className="task-head">
@@ -232,18 +249,37 @@ function TaskCard({ task }: { task?: Task }) {
         <span className="task-cwd" title={task.cwd}>{task.cwd}</span>
       </div>
       <div className="task-instruction">{task.instruction.slice(0, 200)}</div>
+      {task.pending_prompt && <div className="task-prompt">{task.pending_prompt}</div>}
       {active && task.progress && <div className="task-progress">{task.progress.slice(-400)}</div>}
       {task.summary && <div className="task-summary">{task.summary.slice(0, 1200)}</div>}
       {task.error && <div className="task-error">{task.error.slice(0, 500)}</div>}
+      {task.status === 'needs_input' && task.pending_kind === 'approval' && (
+        <div className="task-actions">
+          <button className="primary" onClick={() => void doReply('allowed-once')} disabled={busy}>允许一次</button>
+          <button className="ghost danger" onClick={() => void doReply('rejected')} disabled={busy}>拒绝</button>
+        </div>
+      )}
+      {task.status === 'needs_input' && task.pending_kind === 'question' && (
+        <div className="task-actions">
+          <input
+            value={replyText}
+            placeholder="回复这个提问…"
+            onChange={(e) => setReplyText(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && void doReply(replyText)}
+            disabled={busy}
+          />
+          <button className="primary" onClick={() => void doReply(replyText)} disabled={busy || !replyText.trim()}>回复</button>
+        </div>
+      )}
       <div className="task-actions">
         <input
           value={appendText}
           placeholder="追加要求到该任务…"
           onChange={(e) => setAppendText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && void doAppend()}
-          disabled={!active || busy}
+          disabled={!canAppend || busy}
         />
-        <button className="ghost" onClick={doAppend} disabled={!active || busy || !appendText.trim()}>追加</button>
+        <button className="ghost" onClick={doAppend} disabled={!canAppend || busy || !appendText.trim()}>追加</button>
         {active && (
           <button className="ghost danger" onClick={doStop} disabled={busy}>停止</button>
         )}
@@ -312,6 +348,7 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: () 
   const [baseUrl, setBaseUrl] = useState('')
   const [model, setModel] = useState('')
   const [apiKey, setApiKey] = useState('')
+  const [harnessCommand, setHarnessCommand] = useState('')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -323,6 +360,7 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: () 
         const matched = Object.entries(PROVIDER_PRESETS).find(([, p]) => p.baseUrl && p.baseUrl === s.model!.baseUrl)
         setProvider(matched ? matched[0] : 'custom')
       }
+      setHarnessCommand(s.harness?.command ?? '')
     })
   }, [])
 
@@ -337,7 +375,10 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: () 
 
   const save = async (): Promise<void> => {
     setSaving(true)
-    await window.lot.saveSettings({ model: { baseUrl, model, apiKey } })
+    await window.lot.saveSettings({
+      model: { baseUrl, model, apiKey },
+      harness: { command: harnessCommand.trim() }
+    })
     setSaving(false)
     onSaved()
     onClose()
@@ -362,8 +403,12 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: () 
         <input value={model} onChange={(e) => setModel(e.target.value)} placeholder={PROVIDER_PRESETS[provider].hint} />
       </div>
       <div className="field">
-        <label>API Key（保存于本机 userData；后续迁移系统凭据存储）</label>
+        <label>API Key（只用于主对话，不会写入执行宿主的凭据）</label>
         <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-…" />
+      </div>
+      <div className="field">
+        <label>执行宿主命令（可选。留空则自动查找 dsh）</label>
+        <input value={harnessCommand} onChange={(e) => setHarnessCommand(e.target.value)} placeholder="/绝对路径/dsh" />
       </div>
       <div className="settings-actions">
         <button className="primary" onClick={save} disabled={saving || !baseUrl || !model || !apiKey}>

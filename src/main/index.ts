@@ -3,15 +3,14 @@ import { app, BrowserWindow, Tray, Menu, Notification, nativeImage, ipcMain } fr
 import { join } from 'node:path'
 import { Agent } from './agent'
 import { LotStore, type Task } from './store/store'
-import { CodexManager } from './codex/manager'
-import { CodexAppServer } from './codex/appServer'
+import { HarnessManager } from './harness/manager'
 import { trayIconPng } from './utils/icon'
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let store: LotStore
 let agent: Agent
-let codex: CodexManager
+let harness: HarnessManager
 let isQuitting = false
 
 function showWindow(): void {
@@ -80,9 +79,10 @@ function notifyTask(task: Task): void {
     needs_input: '需要你的输入',
     pending_check: '任务状态待核对'
   }
+  const body = task.status === 'needs_input' ? (task.pending_prompt ?? task.instruction) : (task.summary ?? task.error ?? task.instruction)
   const n = new Notification({
     title: `Lot · ${label[task.status]}`,
-    body: (task.summary ?? task.error ?? task.instruction).slice(0, 120)
+    body: body.slice(0, 120)
   })
   n.on('click', () => showWindow())
   n.show()
@@ -105,35 +105,18 @@ function registerIpc(): void {
     if (settings.model?.apiKey === '********' && prev.model?.apiKey) {
       settings.model.apiKey = prev.model.apiKey
     }
-    store.saveSettings(settings)
+    const next = { ...prev, ...settings, model: settings.model ?? prev.model }
+    if (settings.harness) {
+      next.harness = { ...prev.harness, ...settings.harness }
+      if (!next.harness.command) delete next.harness.command
+    }
+    store.saveSettings(next)
     return true
   })
   ipcMain.handle('model:configured', () => agent.getModelConfig() !== null)
-  ipcMain.handle('codex:probe', async () => {
-    const server = new CodexAppServer()
-    return await new Promise<{ ok: boolean; detail: string }>((resolve) => {
-      const timeout = setTimeout(() => {
-        void server.stop()
-        resolve({ ok: false, detail: 'initialize 超时（15s）' })
-      }, 15000)
-      server.start(app.getPath('home'))
-      server
-        .request('initialize', { clientInfo: { name: 'Lot', title: 'Lot', version: '0.1.0' } })
-        .then((result) => {
-          clearTimeout(timeout)
-          void server.stop()
-          resolve({ ok: true, detail: JSON.stringify(result).slice(0, 500) })
-        })
-        .catch((err: Error) => {
-          clearTimeout(timeout)
-          void server.stop()
-          resolve({ ok: false, detail: err.message })
-        })
-    })
-  })
   ipcMain.handle('task:append', async (_e, taskId: string, text: string) => {
     try {
-      await codex.append(taskId, text)
+      await harness.append(taskId, text)
       return { ok: true }
     } catch (err) {
       return { ok: false, detail: (err as Error).message }
@@ -141,7 +124,15 @@ function registerIpc(): void {
   })
   ipcMain.handle('task:stop', async (_e, taskId: string) => {
     try {
-      await codex.stop(taskId)
+      await harness.stop(taskId)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: (err as Error).message }
+    }
+  })
+  ipcMain.handle('task:reply', async (_e, taskId: string, text: string) => {
+    try {
+      await harness.reply(taskId, text)
       return { ok: true }
     } catch (err) {
       return { ok: false, detail: (err as Error).message }
@@ -179,14 +170,20 @@ function registerIpc(): void {
           (instruction, cwd) => {
             const task = store.createTask({
               conversation_id: 'default',
-              kind: 'codex',
+              kind: 'harness',
               title: instruction.slice(0, 60),
               instruction,
               cwd
             })
-            void codex.startTask(task).catch(async (err: Error) => {
-              const updated = store.updateTask(task.id, { status: 'failed', error: err.message })
-              if (updated) send('task:update', updated)
+            void harness.startTask(task).catch((err: Error) => {
+              const current = store.getTask(task.id)
+              if (current && (current.status === 'queued' || current.status === 'running')) {
+                const updated = store.updateTask(task.id, { status: 'failed', error: err.message })
+                if (updated) {
+                  send('task:update', updated)
+                  notifyTask(updated)
+                }
+              }
             })
             return task
           }
@@ -203,8 +200,8 @@ function registerIpc(): void {
 app.whenReady().then(() => {
   store = new LotStore(app.getPath('userData'))
   agent = new Agent(store)
-  codex = new CodexManager(store)
-  codex.onUpdate((task) => {
+  harness = new HarnessManager(store)
+  harness.onUpdate((task) => {
     send('task:update', task)
     notifyTask(task)
   })
@@ -230,8 +227,9 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  harness?.stopNow()
 })
 
 app.on('window-all-closed', () => {
-  // 托盘常驻（W-08）：关窗后任务继续（存在监听器即不自动退出）
+  // 关窗只隐藏窗口。执行宿主挂在主进程上，应用退出时才结束。
 })
