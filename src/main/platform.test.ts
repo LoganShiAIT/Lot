@@ -39,13 +39,13 @@ test('展示给手机的地址跳过 docker 和虚拟网卡', () => {
   assert.equal(lanIPv4({ docker0: iface('172.17.0.1') }), null)
 })
 
-test('手机地址栏拒绝回环和 https，并拆开粘贴进来的 http 地址', () => {
+test('手机地址栏拒绝回环和明文 http，并拆开粘贴进来的 https 地址', () => {
   const loopback = interpretPhoneAddress('127.0.0.1', '47321')
   assert.equal(loopback.ok, false)
   if (!loopback.ok) assert.match(loopback.message, /手机自己/)
   assert.equal(interpretPhoneAddress('localhost', '47321').ok, false)
-  assert.equal(interpretPhoneAddress('https://192.168.1.20', '47321').ok, false)
-  assert.deepEqual(interpretPhoneAddress('http://192.168.1.20:47321/v1', '47321'), { ok: true, host: '192.168.1.20', port: 47321 })
+  assert.equal(interpretPhoneAddress('http://192.168.1.20', '47321').ok, false)
+  assert.deepEqual(interpretPhoneAddress('https://192.168.1.20:47321/v1', '47321'), { ok: true, host: '192.168.1.20', port: 47321 })
   assert.deepEqual(interpretPhoneAddress('192.168.1.20', ''), { ok: true, host: '192.168.1.20', port: 47321 })
   assert.equal(interpretPhoneAddress('192.168.1.20:9999', '47321').ok, false)
   assert.equal(interpretPhoneAddress('', '47321').ok, false)

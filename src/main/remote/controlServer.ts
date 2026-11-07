@@ -1,8 +1,10 @@
 // 手机控制服务。默认不启动；启动后除配对外的每个请求都要持有设备令牌。
 // 不下发模型密钥，不提供 shell / 任意命令接口。
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer, type Server } from 'node:https'
 import type { LotStore, Memo, Task } from '../store/store'
 import { hashToken, hashesEqual, newDeviceToken, newPairCode } from './auth'
+import { loadOrCreateIdentity, rotateIdentity, type TlsIdentity } from './tlsMaterial'
 import { looksLikeDelegate } from '../agent/intent'
 
 const MAX_BODY = 32 * 1024
@@ -13,6 +15,7 @@ const AUTH_LIMIT = 120
 
 export interface ControlDeps {
   store: LotStore
+  tlsDir: string
   host: string
   port: number
   allowPhoneChat: boolean
@@ -58,6 +61,7 @@ export class ControlServer {
   private http: Server | null = null
   private pair: Pairing | null = null
   private hits = new Map<string, number[]>()
+  private identity: TlsIdentity | null = null
   readonly host: string
   readonly port: number
 
@@ -83,10 +87,27 @@ export class ControlServer {
     return null
   }
 
-  start(): Promise<void> {
-    if (this.http) return Promise.resolve()
+  certificatePem(): string {
+    if (!this.identity) throw new Error('证书还没有准备好')
+    return this.identity.certPem
+  }
+
+  fingerprint(): string {
+    if (!this.identity) throw new Error('证书还没有准备好')
+    return this.identity.fingerprint
+  }
+
+  async rotateCertificate(): Promise<string> {
+    this.identity = await rotateIdentity(this.deps.tlsDir)
+    return this.identity.fingerprint
+  }
+
+  async start(): Promise<void> {
+    if (this.http) return
+    this.identity = await loadOrCreateIdentity(this.deps.tlsDir)
+    const identity = this.identity
     return new Promise((resolve, reject) => {
-      const server = createServer((req, res) => {
+      const server = createServer({ key: identity.keyPem, cert: identity.certPem }, (req, res) => {
         void this.handle(req, res)
       })
       const onError = (err: Error): void => reject(err)
@@ -378,6 +399,6 @@ function readBody(req: IncomingMessage): Promise<string> {
       settled = true
       resolve(Buffer.concat(chunks).toString('utf8'))
     })
-    req.on('error', (err) => fail(err))
+    req.on('error', (err: Error) => fail(err))
   })
 }

@@ -30,7 +30,7 @@ struct PairingView: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("在电脑的 Lot 里打开「手机」，先启用控制，再打开「允许局域网」。屏幕上会出现类似 192.168.1.20 的地址和端口，把这两项填到下面。127.0.0.1 是电脑自己，填到手机上会连到手机自己。配对码在电脑上生成，大约 5 分钟、用一次。令牌存在手机钥匙串，模型密钥不会到手机。连接是局域网明文 HTTP，只适合你信任的 Wi-Fi。")
+                    Text("在电脑的 Lot 里打开「手机」，先启用控制，再打开「允许局域网」。把屏幕上的地址、端口和证书指纹填到下面，指纹要逐段对照，不要选信任所有证书。127.0.0.1 是电脑自己，填到手机上会连到手机自己。配对码大约 5 分钟、用一次。电脑更换证书后，旧指纹失效，需要重新对照并重新配对。令牌存在手机钥匙串，模型密钥不会到手机。连接只在你自己的局域网上走 TLS。")
                         .font(.footnote)
                         .foregroundStyle(LotColor.ink.opacity(0.7))
                 }
@@ -40,6 +40,9 @@ struct PairingView: View {
                         .autocorrectionDisabled()
                     TextField("端口", text: $session.port)
                         .keyboardType(.numberPad)
+                    TextField("电脑屏幕上的证书指纹", text: $session.fingerprint)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     TextField("配对码", text: $session.code)
                         .keyboardType(.numberPad)
                     TextField("手机名称", text: $session.deviceName)

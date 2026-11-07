@@ -8,6 +8,7 @@ import { CodexAppServer } from './codex/appServer'
 import { trayIconPng } from './utils/icon'
 import { pairHostForDisplay, quitWhenLastWindowCloses, remoteBindHost, usesMacAppMenu } from './platform'
 import { ControlServer, statusAfterLocalStop } from './remote/controlServer'
+import { formatFingerprint } from './remote/tlsMaterial'
 
 if (process.env.LOT_USER_DATA) {
   app.setPath('userData', process.env.LOT_USER_DATA)
@@ -19,6 +20,7 @@ let store: LotStore
 let agent: Agent
 let codex: CodexManager
 let control: ControlServer | null = null
+let dataDir = ''
 let remoteError = ''
 let isQuitting = false
 
@@ -162,6 +164,7 @@ function remoteSnapshot() {
     allowPhoneChat: remote.allowPhoneChat,
     allowPhoneDelegate: remote.allowPhoneDelegate,
     pair: control?.currentPairCode() ?? null,
+    fingerprint: control ? formatFingerprint(control.fingerprint()) : '',
     devices: store.listDeviceSummaries(),
     error: remoteError
   }
@@ -177,6 +180,7 @@ async function applyRemote() {
   if (!remote.enabled) return remoteSnapshot()
   const server = new ControlServer({
     store,
+    tlsDir: dataDir,
     host: remoteBindHost(remote.allowLan),
     port: remote.port,
     allowPhoneChat: remote.allowPhoneChat,
@@ -272,6 +276,13 @@ function registerIpc(): void {
     if (!control) return { ok: false, detail: '请先启用手机控制', status: remoteSnapshot() }
     return { ok: true, pair: control.issuePairCode(), status: remoteSnapshot() }
   })
+  ipcMain.handle('remote:rotateCert', async () => {
+    if (!control) return { ok: false, detail: '请先启用手机控制', status: remoteSnapshot() }
+    await control.rotateCertificate()
+    store.revokeAllDevices()
+    const status = await applyRemote()
+    return { ok: true, status }
+  })
   ipcMain.handle('remote:revoke', (_e, id: string) => {
     const ok = store.revokeDevice(id)
     return { ok, status: remoteSnapshot() }
@@ -344,7 +355,8 @@ function registerIpc(): void {
 }
 
 app.whenReady().then(async () => {
-  store = new LotStore(app.getPath('userData'))
+  dataDir = app.getPath('userData')
+  store = new LotStore(dataDir)
   agent = new Agent(store)
   codex = new CodexManager(store)
   codex.onUpdate((task) => {

@@ -47,9 +47,9 @@ public func presentLink(
         return LinkPresentation(text: "正在读取 \(place)…", presentsAsLive: false)
     case .synced:
         if let stamp {
-            return LinkPresentation(text: "已连接 \(place) · 读于 \(stamp) · 未加密 · 只连这台电脑", presentsAsLive: true)
+            return LinkPresentation(text: "已连接 \(place) · 读于 \(stamp) · TLS · 只认这台电脑的证书指纹", presentsAsLive: true)
         }
-        return LinkPresentation(text: "已连接 \(place) · 未加密 · 只连这台电脑", presentsAsLive: true)
+        return LinkPresentation(text: "已连接 \(place) · TLS · 只认这台电脑的证书指纹", presentsAsLive: true)
     case .offline:
         if hasSnapshot, let stamp {
             return LinkPresentation(text: "连不上电脑。下面是 \(stamp) 的快照，不是现在的状态。", presentsAsLive: false)

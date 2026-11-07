@@ -43,6 +43,7 @@ export interface RemoteStatus {
   allowPhoneChat: boolean
   allowPhoneDelegate: boolean
   pair: { code: string; expiresAt: string } | null
+  fingerprint: string
   devices: { id: string; name: string; createdAt: string; lastSeenAt: string }[]
   error: string
 }
@@ -85,6 +86,7 @@ export interface LotApi {
   }) => Promise<RemoteStatus>
   issuePairCode: () => Promise<{ ok: boolean; detail?: string; pair?: { code: string; expiresAt: string }; status: RemoteStatus }>
   revokeDevice: (id: string) => Promise<{ ok: boolean; status: RemoteStatus }>
+  rotateCert: () => Promise<{ ok: boolean; detail?: string; status: RemoteStatus }>
   onUiOpen: (cb: (target: string) => void) => () => void
 }
 

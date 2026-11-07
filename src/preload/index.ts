@@ -53,6 +53,7 @@ const api = {
   configureRemote: (patch: unknown): Promise<unknown> => ipcRenderer.invoke('remote:configure', patch),
   issuePairCode: (): Promise<unknown> => ipcRenderer.invoke('remote:issueCode'),
   revokeDevice: (id: string): Promise<unknown> => ipcRenderer.invoke('remote:revoke', id),
+  rotateCert: (): Promise<unknown> => ipcRenderer.invoke('remote:rotateCert'),
   onUiOpen: (cb: (target: string) => void): (() => void) => {
     const listener = (_e: unknown, target: string) => cb(target)
     ipcRenderer.on('ui:open', listener)

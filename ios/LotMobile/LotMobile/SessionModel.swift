@@ -23,6 +23,7 @@ final class Session: ObservableObject {
     @Published var mode: Mode = .signedOut
     @Published var host = ""
     @Published var port = "47321"
+    @Published var fingerprint = UserDefaults.standard.string(forKey: "lot.certFingerprint") ?? ""
     @Published var code = ""
     @Published var deviceName = "我的 iPhone"
     @Published var status: StatusDTO?
@@ -327,11 +328,16 @@ final class Session: ObservableObject {
             banner = message
             return nil
         case .success(let endpoint):
-            guard let url = URL(string: "http://\(endpoint.host):\(endpoint.port)") else {
+            guard let url = URL(string: "https://\(endpoint.host):\(endpoint.port)") else {
                 banner = "地址无法识别。请填电脑上显示的局域网地址，例如 192.168.1.20"
                 return nil
             }
-            return LotClient(base: url, token: includeToken ? token : nil)
+            guard normalizeFingerprint(fingerprint) != nil else {
+                banner = "先对照电脑屏幕填写证书指纹。不要选择信任所有证书，也不要跳过验证。"
+                return nil
+            }
+            UserDefaults.standard.set(fingerprint, forKey: "lot.certFingerprint")
+            return LotClient(base: url, token: includeToken ? token : nil, fingerprint: fingerprint)
         }
     }
 }
@@ -342,10 +348,10 @@ func interpretPhoneAddress(rawHost: String, rawPort: String) -> Result<(host: St
     var portText = rawPort.trimmingCharacters(in: .whitespacesAndNewlines)
     if host.isEmpty { return .failure("填写电脑上显示的局域网地址，例如 192.168.1.20") }
     let lower = host.lowercased()
-    if lower.hasPrefix("https://") {
-        return .failure("手机控制是局域网明文 HTTP，没有 https。请填电脑上显示的地址。")
+    if lower.hasPrefix("http://") {
+        return .failure("明文 HTTP 已不再连接。请填电脑上的地址，并核对屏幕上的证书指纹。")
     }
-    if lower.hasPrefix("http://") { host = String(host.dropFirst("http://".count)) }
+    if lower.hasPrefix("https://") { host = String(host.dropFirst("https://".count)) }
     host = host.split(separator: "/").first.map(String.init) ?? ""
     host = host.trimmingCharacters(in: .whitespacesAndNewlines)
     if let colon = host.lastIndex(of: ":"),

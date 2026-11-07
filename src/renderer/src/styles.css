@@ -182,6 +182,7 @@ button.chip.on { background: #2b2118; color: #f6efe4; border-color: #2b2118; }
 .phone-status { grid-column: 1 / -1; font-size: 13px; line-height: 1.55; color: #f3ecdf; }
 .pair-code { display: flex; flex-direction: column; gap: 2px; background: #0d1116; border-radius: 12px; padding: 10px 12px; }
 .pair-code strong { font-size: 28px; letter-spacing: 0.18em; color: #f3ecdf; }
+.pair-code strong.fingerprint { font-size: 13px; letter-spacing: 0.04em; word-break: break-all; }
 .pair-code em { font-style: normal; color: #8aa0ab; font-size: 12px; }
 .devices { list-style: none; grid-column: 1 / -1; }
 .devices li { padding: 4px 0; border-top: 1px solid #23404a; }

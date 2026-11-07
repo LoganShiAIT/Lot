@@ -441,4 +441,12 @@ export class LotStore {
     this.flush()
     return true
   }
+
+  revokeAllDevices(): number {
+    const n = this.db.devices.length
+    if (n === 0) return 0
+    this.db.devices = []
+    this.flush()
+    return n
+  }
 }

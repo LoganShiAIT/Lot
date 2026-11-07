@@ -10,7 +10,7 @@ function addressHint(status: RemoteStatus): string {
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(status.displayHost)) {
     return `${listening}已经对局域网开放，但没有找到可填写的 IPv4。请确认电脑连着 Wi-Fi，虚拟网卡上的地址不会拿来显示。`
   }
-  return `${listening}在手机地址栏填写 ${status.displayHost}，端口填 ${status.port}。不要填 127.0.0.1。这条连接没有加密，只适合你自己的 Wi-Fi。`
+  return `${listening}在手机地址栏填写 ${status.displayHost}，端口填 ${status.port}。不要填 127.0.0.1。连接是 TLS，手机必须先核对下面的证书指纹，对不上就不要配对。`
 }
 
 const EMPTY: RemoteStatus = {
@@ -23,6 +23,7 @@ const EMPTY: RemoteStatus = {
   allowPhoneChat: false,
   allowPhoneDelegate: false,
   pair: null,
+  fingerprint: '',
   devices: [],
   error: ''
 }
@@ -65,7 +66,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
         <div className="rail-kicker">手机控制</div>
         <h2>让 iPhone 看这台电脑上的 Lot</h2>
         <p>
-          默认关闭，只在你打开后监听。不开「局域网」时只有本机能连，手机够不着。配对码 5 分钟、用一次。手机拿到的是设备令牌，不是模型密钥，也没有远程命令。
+          默认关闭。打开后只提供 TLS，不再监听明文端口。手机要先把证书指纹和这台屏幕逐字核对，对不上就不会连接。配对码 5 分钟、用一次。更换证书会解除全部已配对手机。
         </p>
       </div>
       <label className="check"><input type="checkbox" checked={status.enabled} disabled={busy} onChange={(e) => void save({ enabled: e.target.checked })} />启用手机控制</label>
@@ -74,8 +75,23 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
       <label className="check"><input type="checkbox" checked={status.allowPhoneDelegate} disabled={busy || !status.enabled || !status.allowPhoneChat} onChange={(e) => void save({ allowPhoneDelegate: e.target.checked })} />允许手机发起执行（「帮我做」才会交给 Codex）</label>
       <p className="phone-status">{addressHint(status)}</p>
       {status.error && <div className="task-error">{status.error}</div>}
+      {status.fingerprint && (
+        <div className="pair-code">
+          <span>证书指纹 SHA-256。在手机上核对这一行，不要打开信任所有证书。</span>
+          <strong className="fingerprint">{status.fingerprint}</strong>
+        </div>
+      )}
       <div className="phone-actions">
         <button className="primary" disabled={!status.running || busy} onClick={() => void issue()}>生成配对码</button>
+        <button
+          className="ghost"
+          disabled={!status.running || busy}
+          onClick={() => {
+            void window.lot.rotateCert().then((result) => setStatus(result.status))
+          }}
+        >
+          更换证书并解除手机
+        </button>
         <button className="ghost" onClick={onClose}>收起</button>
       </div>
       {status.pair && (

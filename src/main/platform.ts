@@ -60,10 +60,10 @@ export function interpretPhoneAddress(rawHost: string, rawPort: string): PhoneAd
   let portText = rawPort.trim()
   if (!host) return { ok: false, message: '填写电脑上显示的局域网地址，例如 192.168.1.20' }
   const lower = host.toLowerCase()
-  if (lower.startsWith('https://')) {
-    return { ok: false, message: '手机控制是局域网明文 HTTP，没有 https。请填电脑上显示的地址。' }
+  if (lower.startsWith('http://')) {
+    return { ok: false, message: '手机连接只走 TLS。请填电脑上的地址，不要加 http://。' }
   }
-  if (lower.startsWith('http://')) host = host.slice('http://'.length)
+  if (lower.startsWith('https://')) host = host.slice('https://'.length)
   host = (host.split('/')[0] ?? '').trim()
   const colon = host.lastIndexOf(':')
   if (colon > 0 && /^\d{1,5}$/.test(host.slice(colon + 1)) && !host.includes(']')) {

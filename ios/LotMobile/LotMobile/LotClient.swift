@@ -1,4 +1,7 @@
+import CryptoKit
 import Foundation
+import LotLogic
+import Security
 
 struct StatusDTO: Codable {
     var app: String
@@ -86,9 +89,52 @@ enum LotClientError: LocalizedError {
     }
 }
 
+final class PinnedSession: NSObject, URLSessionDelegate {
+    let fingerprint: String
+
+    init(fingerprint: String) {
+        self.fingerprint = fingerprint
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] ?? []
+        guard let leaf = chain.first else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        let digest = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        if decideServerTrust(userConfirmedFingerprint: fingerprint, leafSha256Hex: digest) == .usePinnedCredential {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+    }
+}
+
 struct LotClient {
     var base: URL
     var token: String?
+    private let pin: PinnedSession
+    private let session: URLSession
+
+    init(base: URL, token: String?, fingerprint: String) {
+        self.base = base
+        self.token = token
+        let pin = PinnedSession(fingerprint: fingerprint)
+        self.pin = pin
+        self.session = URLSession(configuration: .ephemeral, delegate: pin, delegateQueue: nil)
+    }
 
     func get<T: Decodable>(_ path: String) async throws -> T {
         try await send(path, method: "GET", body: nil)
@@ -110,7 +156,7 @@ struct LotClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         if !(200..<300).contains(status) {
