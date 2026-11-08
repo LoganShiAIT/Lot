@@ -1,6 +1,9 @@
 node_modules/
 out/
 dist/
+build/icon.png
+build/icon.icns
+build/icon.iconset/
 *.local
 .DS_Store
 .zcode/

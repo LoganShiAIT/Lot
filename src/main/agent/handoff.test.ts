@@ -10,16 +10,20 @@ test('放到对话后的发送会记下关联，但不自动完成备忘，也�
   const store = new LotStore(mkdtempSync(join(tmpdir(), 'lot-handoff-')))
   store.saveSettings({ model: { baseUrl: 'https://example.test/v1', model: 'm', apiKey: 'sk-test-not-used' } })
   const memo = store.addMemo('把阳台的花浇了', { source: 'manual' })
-  const agent = new Agent(store)
+  // dispatch-policy：指名常驻 Bot 且主对话判定做不完时才派发。judge 注入，不碰网络。
+  store.createResident('园丁')
+  const agent = new Agent(store, {
+    judge: async () => ({ explicitCollaboration: false, canFinishAlone: false })
+  })
   let delegated = 0
   await agent.chat(
-    '帮我做：把阳台的花浇了',
+    '让园丁去把阳台的花浇了',
     () => undefined,
     (_instruction, cwd) => {
       delegated += 1
       return store.createTask({
         conversation_id: 'default',
-        kind: 'codex',
+        kind: 'harness',
         title: '浇花',
         instruction: '把阳台的花浇了',
         cwd
@@ -34,11 +38,11 @@ test('放到对话后的发送会记下关联，但不自动完成备忘，也�
   assert.equal(links.tasks.length, 1)
   assert.equal(links.tasks[0]?.status, 'queued')
 
-  await agent.chat('帮我做：把阳台的花浇了', () => undefined, () => {
+  await agent.chat('让园丁再去把阳台的花浇一遍', () => undefined, () => {
     delegated += 1
     return store.createTask({
       conversation_id: 'default',
-      kind: 'codex',
+      kind: 'harness',
       title: '浇花',
       instruction: '再浇一次',
       cwd: '/tmp'

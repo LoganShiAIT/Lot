@@ -3,9 +3,9 @@ import { app, BrowserWindow, Tray, Menu, Notification, nativeImage, ipcMain } fr
 import { join } from 'node:path'
 import { Agent } from './agent'
 import { LotStore, MemoConflict, mergeSettings, type Settings, type Task } from './store/store'
-import { CodexManager } from './codex/manager'
-import { CodexAppServer } from './codex/appServer'
-import { trayIconPng } from './utils/icon'
+import { maybeCompactIdle } from './agent/compaction'
+import { HarnessManager } from './harness/manager'
+import { markIconPng, trayIconPng } from './utils/icon'
 import { lanIPv4, pairHostForDisplay, quitWhenLastWindowCloses, remoteBindHost, usesMacAppMenu } from './platform'
 import { buildPairLink, explainPhoneTarget } from './remote/pairLink'
 import QRCode from 'qrcode'
@@ -20,7 +20,7 @@ let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let store: LotStore
 let agent: Agent
-let codex: CodexManager
+let harness: HarnessManager
 let control: ControlServer | null = null
 let dataDir = ''
 let remoteError = ''
@@ -83,9 +83,10 @@ function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1120,
     height: 760,
-    minWidth: 860,
+    minWidth: 880,
     minHeight: 560,
     title: 'Lot',
+    icon: nativeImage.createFromBuffer(markIconPng(256)),
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 14 } }
       : {}),
@@ -143,9 +144,10 @@ function notifyTask(task: Task): void {
     needs_input: '需要你的输入',
     pending_check: '任务状态待核对'
   }
+  const body = task.status === 'needs_input' ? (task.pending_prompt ?? task.instruction) : (task.summary ?? task.error ?? task.instruction)
   const n = new Notification({
     title: `Lot · ${label[task.status]}`,
-    body: (task.summary ?? task.error ?? task.instruction).slice(0, 120)
+    body: body.slice(0, 120)
   })
   n.on('click', () => showWindow())
   n.show()
@@ -241,7 +243,7 @@ async function applyRemote() {
         }
         return
       }
-      await codex.stop(id)
+      await harness.stop(id)
     }
   })
   try {
@@ -269,17 +271,24 @@ function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop'
           else if (ev.type === 'tool_result') send('chat:tool', { phase: 'result', ...ev })
           else if (ev.type === 'task_card') send('task:update', ev.task)
         },
-        (instruction, cwd) => {
+        (instruction, cwd, meta) => {
           const task = store.createTask({
             conversation_id: 'default',
-            kind: 'codex',
-            title: instruction.slice(0, 60),
+            kind: 'harness',
+            title: meta?.title?.slice(0, 60) || instruction.slice(0, 60),
             instruction,
-            cwd
+            cwd,
+            resident_bot_id: meta?.residentBotId
           })
-          void codex.startTask(task).catch((err: Error) => {
-            const updated = store.updateTask(task.id, { status: 'failed', error: err.message })
-            if (updated) send('task:update', updated)
+          void harness.startTask(task).catch((err: Error) => {
+            const current = store.getTask(task.id)
+            if (current && (current.status === 'queued' || current.status === 'running')) {
+              const updated = store.updateTask(task.id, { status: 'failed', error: err.message })
+              if (updated) {
+                send('task:update', updated)
+                notifyTask(updated)
+              }
+            }
           })
           return task
         },
@@ -287,11 +296,21 @@ function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop'
       )
       send('chat:done')
       send('memo:update', memoViews())
+      send('bot:update', residentRoster())
     } catch {
       send('chat:error', '模型没有回复。这句话已经留在对话里，再发送同一句不会另写一条。')
       throw new Error('chat failed')
     }
   })()
+}
+
+/** 空闲压缩检查：用户离开满 30 分钟且未摘要文本够长时做一次压缩，其余情况静默跳过。 */
+function compactTick(): void {
+  void maybeCompactIdle(store, agent.getModelConfig(), { isBusy: () => agent.isBusy() })
+}
+
+function residentRoster(): { id: string; name: string }[] {
+  return store.listResidents().map((bot) => ({ id: bot.id, name: bot.name }))
 }
 
 function registerIpc(): void {
@@ -303,10 +322,14 @@ function registerIpc(): void {
   }))
   ipcMain.handle('chat:history', () => agent.getHistory())
   ipcMain.handle('task:list', () => store.listTasks())
+  ipcMain.handle('bot:list', () => residentRoster())
   ipcMain.handle('settings:get', () => {
     const settings = store.getSettings()
-    if (settings.model?.apiKey) settings.model.apiKey = '********'
-    return settings
+    return {
+      ...settings,
+      model: settings.model ? { ...settings.model } : null,
+      harness: settings.harness ? { ...settings.harness } : undefined
+    }
   })
   ipcMain.handle('settings:save', (_e, patch: Partial<Settings>) => {
     store.saveSettings(mergeSettings(store.getSettings(), patch ?? {}))
@@ -335,31 +358,9 @@ function registerIpc(): void {
     return { ok, status: await presentRemote() }
   })
   ipcMain.handle('model:configured', () => agent.getModelConfig() !== null)
-  ipcMain.handle('codex:probe', async () => {
-    const server = new CodexAppServer()
-    return await new Promise<{ ok: boolean; detail: string }>((resolve) => {
-      const timeout = setTimeout(() => {
-        void server.stop()
-        resolve({ ok: false, detail: 'initialize 超时（15s）' })
-      }, 15000)
-      server.start(app.getPath('home'))
-      server
-        .request('initialize', { clientInfo: { name: 'Lot', title: 'Lot', version: '0.1.0' } })
-        .then((result) => {
-          clearTimeout(timeout)
-          void server.stop()
-          resolve({ ok: true, detail: JSON.stringify(result).slice(0, 500) })
-        })
-        .catch((err: Error) => {
-          clearTimeout(timeout)
-          void server.stop()
-          resolve({ ok: false, detail: err.message })
-        })
-    })
-  })
   ipcMain.handle('task:append', async (_e, taskId: string, text: string) => {
     try {
-      await codex.append(taskId, text)
+      await harness.append(taskId, text)
       return { ok: true }
     } catch (err) {
       return { ok: false, detail: (err as Error).message }
@@ -367,7 +368,15 @@ function registerIpc(): void {
   })
   ipcMain.handle('task:stop', async (_e, taskId: string) => {
     try {
-      await codex.stop(taskId)
+      await harness.stop(taskId)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: (err as Error).message }
+    }
+  })
+  ipcMain.handle('task:reply', async (_e, taskId: string, text: string) => {
+    try {
+      await harness.reply(taskId, text)
       return { ok: true }
     } catch (err) {
       return { ok: false, detail: (err as Error).message }
@@ -415,9 +424,9 @@ function registerIpc(): void {
 app.whenReady().then(async () => {
   dataDir = app.getPath('userData')
   store = new LotStore(dataDir)
-  agent = new Agent(store)
-  codex = new CodexManager(store)
-  codex.onUpdate((task) => {
+  agent = new Agent(store, { onResident: () => send('bot:update', residentRoster()) })
+  harness = new HarnessManager(store)
+  harness.onUpdate((task) => {
     send('task:update', task)
     notifyTask(task)
   })
@@ -431,7 +440,9 @@ app.whenReady().then(async () => {
   await applyRemote()
   createWindow()
   createTray()
-  // W-11：到期备忘检查（应用运行期间，每分钟一次，只提醒一次）
+  if (process.platform === 'darwin') app.dock?.setIcon(nativeImage.createFromBuffer(markIconPng(256)))
+  // W-11：到期备忘检查（应用运行期间，每分钟一次，只提醒一次）；
+  // idle-context-compaction：空闲压缩检查挂在同一次驻留定时器上
   setInterval(() => {
     for (const m of store.dueUnreminded()) {
       const n = new Notification({ title: 'Lot · 备忘到期', body: m.content.slice(0, 160) })
@@ -439,16 +450,20 @@ app.whenReady().then(async () => {
       n.show()
       store.markReminded(m.id)
     }
+    compactTick()
   }, 60_000)
+  // 上次运行离开后一直没打开：空闲已超 30 分钟时不另等一个周期，启动即补做同一次检查
+  compactTick()
   app.on('activate', () => showWindow())
 })
 
 app.on('before-quit', () => {
   isQuitting = true
   void control?.stop()
+  harness?.stopNow()
 })
 
 app.on('window-all-closed', () => {
-  // 托盘驻留：Mac 与 Windows 关窗都不退出，已接受的任务仍由主进程持有。
+  // 托盘驻留：已接受的任务与执行宿主挂在主进程上，是否随最后一个窗口退出由平台配置决定。
   if (quitWhenLastWindowCloses(process.platform)) app.quit()
 })

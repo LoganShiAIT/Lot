@@ -71,7 +71,7 @@ export interface LotApi {
   onTool: (cb: (ev: { phase: string; name: string; args?: string; output?: string; ok?: boolean }) => void) => () => void
   onDone: (cb: () => void) => () => void
   onError: (cb: (msg: string) => void) => () => void
-  getSettings: () => Promise<{ model: { baseUrl: string; model: string; apiKey?: string } | null; codex?: { cwd?: string }; remote?: RemoteStatus }>
+  getSettings: () => Promise<{ model: { baseUrl: string; model: string; apiKey?: string } | null; codex?: { cwd?: string }; harness?: { command?: string; cwd?: string }; remote?: RemoteStatus }>
   saveSettings: (settings: unknown) => Promise<boolean>
   isModelConfigured: () => Promise<boolean>
   probeCodex: () => Promise<{ ok: boolean; detail: string }>
@@ -79,6 +79,9 @@ export interface LotApi {
   onTaskUpdate: (cb: (task: Task) => void) => () => void
   appendTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
   stopTask: (taskId: string) => Promise<{ ok: boolean; detail?: string }>
+  replyTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
+  listBots: () => Promise<{ id: string; name: string }[]>
+  onBotUpdate: (cb: (bots: { id: string; name: string }[]) => void) => () => void
   listMemos: () => Promise<Memo[]>
   addMemo: (content: string, dueAt?: string, clientKey?: string) => Promise<unknown>
   updateMemo: (id: string, patch: { content?: string; dueAt?: string | null; baseRevision?: number }) => Promise<{ ok: boolean; conflict?: boolean; detail?: string; memo?: Memo }>

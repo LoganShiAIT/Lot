@@ -1,47 +1,65 @@
 import { useEffect, useRef, useState } from 'react'
+import Shell from './Shell'
+import {
+  activeTaskForResident,
+  asksToSeeMemos,
+  memosWereRequested,
+  type ResidentView,
+  type Surface,
+  type TaskView
+} from './shellState'
 import { SubmitDraft } from '../../shared/submit-draft'
 import { MemoRail } from './MemoRail'
 import { PhonePanel } from './PhonePanel'
 import { TaskStrip } from './TaskStrip'
-import { platformLabel, STATUS_LABEL, type Memo, type Msg, type Task } from './types'
+import type { Memo, Msg } from './types'
 
 export default function App() {
   const [messages, setMessages] = useState<Msg[]>([])
-  const [tasks, setTasks] = useState<Record<string, Task>>({})
+  const [tasks, setTasks] = useState<Record<string, TaskView>>({})
+  const [residents, setResidents] = useState<ResidentView[]>([])
   const [memos, setMemos] = useState<Memo[]>([])
+  const [memoRequested, setMemoRequested] = useState(false)
+  const [memoExpanded, setMemoExpanded] = useState(false)
+  const [railOpen, setRailOpen] = useState(true)
+  const [showPhone, setShowPhone] = useState(false)
+  const [memoFocus, setMemoFocus] = useState(0)
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [toolLine, setToolLine] = useState('')
-  const [showSettings, setShowSettings] = useState(false)
-  const [showPhone, setShowPhone] = useState(false)
-  const [railOpen, setRailOpen] = useState(true)
-  const [modelReady, setModelReady] = useState(false)
-  const [platform, setPlatform] = useState('')
-  const [pendingMemoId, setPendingMemoId] = useState<string | null>(null)
+  const [modelName, setModelName] = useState('')
+  const [needsKey, setNeedsKey] = useState(false)
+  const [surface, setSurface] = useState<Surface>({ kind: 'conversation' })
   const [dataWarning, setDataWarning] = useState('')
-  const [memoFocus, setMemoFocus] = useState(0)
+  const [pendingMemoId, setPendingMemoId] = useState<string | null>(null)
   const chatDraft = useRef(new SubmitDraft())
   const chatRequest = useRef<number | null>(null)
-  const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
+    if (!window.lot) return
     void window.lot.getHistory().then((history) => {
-      setMessages(history.filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => ({ ...m, done: true })))
+      const visible = history.filter((message) => message.role === 'user' || message.role === 'assistant')
+      setMessages(visible)
+      setMemoRequested(memosWereRequested(visible))
     })
     void window.lot.listTasks().then((list) => {
-      const map: Record<string, Task> = {}
-      for (const t of list) map[t.id] = t
+      const map: Record<string, TaskView> = {}
+      for (const task of list) map[task.id] = task
       setTasks(map)
     })
     void window.lot.listMemos().then(setMemos)
-    void window.lot.isModelConfigured().then(setModelReady)
-    void window.lot.getAppInfo().then((info) => {
-      setPlatform(info.platform)
-      setDataWarning(info.dataWarning ?? '')
+    void window.lot.listBots().then(setResidents)
+    void window.lot.getAppInfo().then((info) => setDataWarning(info.dataWarning ?? ''))
+    void window.lot.getSettings().then((settings) => {
+      const ready = Boolean(settings.model?.baseUrl && settings.model.model && settings.model.apiKey)
+      setModelName(settings.model?.model ?? '')
+      setNeedsKey(!ready)
+      if (!ready) setSurface({ kind: 'settings' })
     })
   }, [])
 
   useEffect(() => {
+    if (!window.lot) return
     const offDelta = window.lot.onDelta((delta) => {
       setToolLine('')
       setMessages((prev) => {
@@ -59,10 +77,24 @@ export default function App() {
       if (ev.phase === 'start') setToolLine(`调用 ${ev.name} ${ev.args ?? ''}`.slice(0, 160))
       else setToolLine('')
     })
-    const offTask = window.lot.onTaskUpdate((t) => setTasks((prev) => ({ ...prev, [t.id]: t })))
+    const offTask = window.lot.onTaskUpdate((task) => {
+      setTasks((prev) => ({ ...prev, [task.id]: task }))
+      setMessages((prev) => {
+        if (prev.some((message) => message.task_id === task.id)) return prev
+        const card: Msg = { role: 'assistant', content: task.id, kind: 'task-card', task_id: task.id }
+        const next = [...prev]
+        const last = next[next.length - 1]
+        if (last && last.role === 'assistant' && last.kind === 'text' && !last.done) next.splice(next.length - 1, 0, card)
+        else next.push(card)
+        return next
+      })
+    })
     const offMemo = window.lot.onMemoUpdate((list) => setMemos(list))
+    const offBots = window.lot.onBotUpdate((list) => setResidents(list))
     const offUser = window.lot.onUser((message) => {
-      setMessages((prev) => (prev.some((item) => item.id === message.id) ? prev : [...prev, { ...message, kind: 'text', done: true }]))
+      setMessages((prev) =>
+        prev.some((item) => item.id === message.id) ? prev : [...prev, { ...message, kind: 'text', done: true }]
+      )
     })
     const settleChat = (kind: 'success' | 'failure'): void => {
       const id = chatRequest.current
@@ -81,10 +113,10 @@ export default function App() {
     })
     const offError = window.lot.onError((msg) => {
       settleChat('failure')
-      setMessages((prev) => [...prev, { role: 'assistant', content: `[错误] ${msg}`, kind: 'text' }])
+      setMessages((prev) => [...prev, { role: 'assistant', content: `[错误] ${msg}`, kind: 'text', done: true }])
     })
     const offUi = window.lot.onUiOpen((target) => {
-      if (target === 'settings') setShowSettings(true)
+      if (target === 'settings') setSurface({ kind: 'settings' })
       if (target === 'phone') setShowPhone(true)
       if (target === 'memo') {
         setRailOpen(true)
@@ -97,21 +129,21 @@ export default function App() {
       offTool()
       offTask()
       offMemo()
+      offBots()
       offDone()
       offError()
       offUi()
     }
   }, [])
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, toolLine])
-
+  const taskList = Object.values(tasks)
   const send = (): void => {
     if (!chatDraft.current.getText().trim() || chatDraft.current.isPending()) return
     const snap = chatDraft.current.begin(() => crypto.randomUUID())
     chatRequest.current = snap.id
     setStreaming(true)
+    setSurface({ kind: 'conversation' })
+    if (asksToSeeMemos(snap.text.trim())) setMemoRequested(true)
     window.lot.sendChat(snap.text.trim(), snap.memoId ?? undefined, snap.clientKey)
   }
 
@@ -122,136 +154,76 @@ export default function App() {
     setPendingMemoId(chatDraft.current.getMemoId())
   }
 
-  const openCount = memos.filter((m) => m.status === 'active').length
-
   return (
-    <div className={`app platform-${platform || 'unknown'}`}>
-      <header className="header">
-        <div className="title">
-          Lot <span className="sub">{platformLabel(platform)} · 主对话</span>
-        </div>
-        <div className="actions">
-          <span className={`dot ${modelReady ? 'ok' : 'warn'}`} />
-          <span className="status-text">{modelReady ? '模型已配置' : '模型未配置'}</span>
-          {!railOpen && (
-            <button className="ghost" onClick={() => setRailOpen(true)}>备忘{openCount > 0 ? ` ${openCount}` : ''}</button>
-          )}
-          <button className="ghost" onClick={() => setShowPhone((v) => !v)}>手机</button>
-          <button className="ghost" onClick={() => setShowSettings((v) => !v)}>设置</button>
-        </div>
-      </header>
-
-      {dataWarning && <p className="data-warning" role="alert">{dataWarning}</p>}
-      {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} onSaved={() => setModelReady(true)} />}
-      {showPhone && <PhonePanel onClose={() => setShowPhone(false)} />}
-      <TaskStrip tasks={Object.values(tasks)} />
-
-      <div className="workspace">
-        {railOpen && <MemoRail memos={memos} focusToken={memoFocus} onCollapse={() => setRailOpen(false)} onStage={stageMemo} />}
-        <main className="messages">
-          {messages.length === 0 && (
-            <div className="empty">
-              左边可以直接记下备忘。对话默认先讨论；说「帮我做：…」才把任务交给 Codex。进行中的任务会停在顶上。
-            </div>
-          )}
-          {messages.map((m, i) =>
-            m.kind === 'task-card' && m.task_id ? (
-              <TaskCard key={`${m.task_id}-${i}`} task={tasks[m.task_id]} />
-            ) : (
-              <div key={i} className={`msg ${m.role}`}>
-                <div className="bubble">
-                  {m.source === 'phone' && m.role === 'user' && <span className="from-phone">手机</span>}
-                  {m.content || (streaming && i === messages.length - 1 ? '…' : '')}
-                </div>
-              </div>
-            )
-          )}
-          {toolLine && <div className="tool-line">{toolLine}</div>}
-          <div ref={bottomRef} />
-        </main>
-      </div>
-
-      <footer className="composer">
-        {pendingMemoId && (
+    <Shell
+      messages={messages}
+      tasks={taskList}
+      residents={residents}
+      memos={memos}
+      memoRequested={memoRequested}
+      memoExpanded={memoExpanded}
+      modelName={modelName}
+      input={input}
+      streaming={streaming}
+      toolLine={toolLine}
+      surface={surface}
+      needsKey={needsKey}
+      dataWarning={dataWarning}
+      phone={showPhone ? <PhonePanel onClose={() => setShowPhone(false)} /> : undefined}
+      onTogglePhone={() => setShowPhone((value) => !value)}
+      rail={
+        railOpen ? (
+          <MemoRail memos={memos} focusToken={memoFocus} onCollapse={() => setRailOpen(false)} onStage={stageMemo} />
+        ) : undefined
+      }
+      onToggleRail={() => setRailOpen((value) => !value)}
+      taskStrip={<TaskStrip tasks={taskList} />}
+      composerHint={
+        pendingMemoId ? (
           <div className="stage-hint">
             已放入输入框，还没发送，也不会执行。点发送后才关联这条备忘，备忘不会因此自动完成。
-            <button className="texty" onClick={() => {
-              chatDraft.current.setMemoId(null)
-              setPendingMemoId(chatDraft.current.getMemoId())
-            }}>取消关联</button>
+            <button
+              className="texty"
+              onClick={() => {
+                chatDraft.current.setMemoId(null)
+                setPendingMemoId(chatDraft.current.getMemoId())
+              }}
+            >
+              取消关联
+            </button>
           </div>
-        )}
-        <textarea
-          value={input}
-          placeholder={streaming ? '回复中…可以改草稿，失败不会自动再发' : '输入消息，Enter 发送；「帮我做：…」委派 Codex'}
-          onChange={(e) => {
-            chatDraft.current.setFields(e.target.value)
-            setInput(chatDraft.current.getText())
+        ) : undefined
+      }
+      settings={
+        <SettingsPanel
+          onClose={() => setSurface({ kind: 'conversation' })}
+          onSaved={(name) => {
+            setModelName(name)
+            setNeedsKey(false)
           }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              send()
-            }
-          }}
-          rows={2}
         />
-        <button className="primary" onClick={send} disabled={!input.trim() || streaming}>
-          发送
-        </button>
-      </footer>
-    </div>
-  )
-}
-
-function TaskCard({ task }: { task?: Task }) {
-  const [appendText, setAppendText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [feedback, setFeedback] = useState('')
-  if (!task) return <div className="task-card">任务卡片（加载中…）</div>
-  const active = task.status === 'running' || task.status === 'queued'
-
-  const doAppend = async (): Promise<void> => {
-    if (!appendText.trim()) return
-    setBusy(true)
-    const r = await window.lot.appendTask(task.id, appendText.trim())
-    setFeedback(r.ok ? '已追加到该任务' : `追加失败：${r.detail}`)
-    if (r.ok) setAppendText('')
-    setBusy(false)
-  }
-
-  const doStop = async (): Promise<void> => {
-    setBusy(true)
-    const r = await window.lot.stopTask(task.id)
-    setFeedback(r.ok ? '已请求停止，等待执行端确认' : `停止失败：${r.detail}`)
-    setBusy(false)
-  }
-
-  return (
-    <div className={`task-card st-${task.status}`}>
-      <div className="task-head">
-        <span className={`task-status ${active ? 'running' : ''}`}>{STATUS_LABEL[task.status] ?? task.status}</span>
-        <span className="task-cwd" title={task.cwd}>{task.cwd}</span>
-      </div>
-      <div className="task-instruction">{task.instruction.slice(0, 200)}</div>
-      {active && task.progress && <div className="task-progress">{task.progress.slice(-400)}</div>}
-      {task.summary && <div className="task-summary">{task.summary.slice(0, 1200)}</div>}
-      {task.error && <div className="task-error">{task.error.slice(0, 500)}</div>}
-      <div className="task-actions">
-        <input
-          value={appendText}
-          placeholder="追加要求到该任务…"
-          onChange={(e) => setAppendText(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && void doAppend()}
-          disabled={!active || busy}
-        />
-        <button className="ghost" onClick={() => void doAppend()} disabled={!active || busy || !appendText.trim()}>追加</button>
-        {active && (
-          <button className="ghost danger" onClick={() => void doStop()} disabled={busy}>停止</button>
-        )}
-      </div>
-      {feedback && <div className="task-feedback">{feedback}</div>}
-    </div>
+      }
+      onInput={setInput}
+      onSend={send}
+      onOpenPrimary={() => setSurface({ kind: 'conversation' })}
+      onOpenTasks={() => setSurface({ kind: 'tasks' })}
+      onOpenSettings={() => setSurface({ kind: 'settings' })}
+      onOpenTask={(taskId) => setSurface({ kind: 'task', taskId })}
+      onOpenResident={(residentId) => {
+        const active = activeTaskForResident(taskList, residentId)
+        setSurface(active ? { kind: 'task', taskId: active.id } : { kind: 'conversation' })
+      }}
+      onToggleMemo={() => setMemoExpanded((value) => !value)}
+      onAddMemo={(content, due) => {
+        void window.lot?.addMemo(content, due ? new Date(due).toISOString() : undefined)
+      }}
+      onCompleteMemo={(id) => {
+        void window.lot?.completeMemo(id)
+      }}
+      onAppend={(taskId, text) => window.lot?.appendTask(taskId, text) ?? Promise.resolve({ ok: false, detail: '未连接' })}
+      onStop={(taskId) => window.lot?.stopTask(taskId) ?? Promise.resolve({ ok: false, detail: '未连接' })}
+      onReply={(taskId, text) => window.lot?.replyTask(taskId, text) ?? Promise.resolve({ ok: false, detail: '未连接' })}
+    />
   )
 }
 
@@ -261,22 +233,25 @@ const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; model: 
   openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.2', hint: '模型名' }
 }
 
-function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const [provider, setProvider] = useState('custom')
-  const [baseUrl, setBaseUrl] = useState('')
-  const [model, setModel] = useState('')
+function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (modelName: string) => void }) {
+  const [provider, setProvider] = useState('deepseek')
+  const [baseUrl, setBaseUrl] = useState(PROVIDER_PRESETS.deepseek.baseUrl)
+  const [model, setModel] = useState(PROVIDER_PRESETS.deepseek.model)
   const [apiKey, setApiKey] = useState('')
+  const [harnessCommand, setHarnessCommand] = useState('')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    void window.lot.getSettings().then((s) => {
-      if (s.model) {
-        setBaseUrl(s.model.baseUrl)
-        setModel(s.model.model)
-        setApiKey(s.model.apiKey ?? '')
-        const matched = Object.entries(PROVIDER_PRESETS).find(([, p]) => p.baseUrl && p.baseUrl === s.model!.baseUrl)
+    if (!window.lot) return
+    void window.lot.getSettings().then((settings) => {
+      if (settings.model) {
+        setBaseUrl(settings.model.baseUrl)
+        setModel(settings.model.model)
+        setApiKey(settings.model.apiKey ?? '')
+        const matched = Object.entries(PROVIDER_PRESETS).find(([, preset]) => preset.baseUrl && preset.baseUrl === settings.model!.baseUrl)
         setProvider(matched ? matched[0] : 'custom')
       }
+      setHarnessCommand(settings.harness?.command ?? '')
     })
   }, [])
 
@@ -290,10 +265,14 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: () 
   }
 
   const save = async (): Promise<void> => {
+    if (!window.lot) return
     setSaving(true)
-    await window.lot.saveSettings({ model: { baseUrl, model, apiKey } })
+    await window.lot.saveSettings({
+      model: { baseUrl, model, apiKey },
+      harness: { command: harnessCommand.trim() }
+    })
     setSaving(false)
-    onSaved()
+    onSaved(model)
     onClose()
   }
 
@@ -301,29 +280,34 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: () 
     <div className="settings">
       <div className="field">
         <label>服务商</label>
-        <select value={provider} onChange={(e) => applyPreset(e.target.value)}>
-          {Object.entries(PROVIDER_PRESETS).map(([key, p]) => (
-            <option key={key} value={key}>{p.label}</option>
+        <select value={provider} onChange={(event) => applyPreset(event.target.value)}>
+          {Object.entries(PROVIDER_PRESETS).map(([key, preset]) => (
+            <option key={key} value={key}>{preset.label}</option>
           ))}
         </select>
       </div>
       <div className="field">
         <label>Base URL（OpenAI 兼容）</label>
-        <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.deepseek.com/v1" />
+        <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.deepseek.com/v1" />
       </div>
       <div className="field">
         <label>模型名</label>
-        <input value={model} onChange={(e) => setModel(e.target.value)} placeholder={PROVIDER_PRESETS[provider].hint} />
+        <input value={model} onChange={(event) => setModel(event.target.value)} placeholder={PROVIDER_PRESETS[provider].hint} />
       </div>
       <div className="field">
-        <label>API Key（只留在这台电脑上，不会发给手机）</label>
-        <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="留在本机" />
+        <label>API Key</label>
+        <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="sk-…" autoComplete="off" />
+        <p className="field-note">只留在这台电脑上。保存后下次打开会自动填上，不会写进执行宿主。</p>
+      </div>
+      <div className="field">
+        <label>执行宿主命令（可选。留空则自动查找 dsh）</label>
+        <input value={harnessCommand} onChange={(event) => setHarnessCommand(event.target.value)} placeholder="/绝对路径/dsh" />
       </div>
       <div className="settings-actions">
-        <button className="primary" onClick={() => void save()} disabled={saving || !baseUrl || !model || !apiKey}>
+        <button type="button" className="send" onClick={() => void save()} disabled={saving || !baseUrl || !model || !apiKey}>
           {saving ? '保存中…' : '保存'}
         </button>
-        <button className="ghost" onClick={onClose}>取消</button>
+        <button type="button" className="ghost" onClick={onClose}>取消</button>
       </div>
     </div>
   )

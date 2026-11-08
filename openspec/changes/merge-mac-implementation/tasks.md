@@ -2,15 +2,15 @@
 
 ## 1. 合并前准备
 
-- [ ] 1.1 将本地两个 fix change 提交进 cursor 分支（`openspec/changes/fix-ios-lotmobile-preview`、`fix-mac-lotlogic-compile`），验证 `git status` 中 openspec/ 不再出现未跟踪条目
-- [ ] 1.2 `git fetch origin` 并确认 cursor 与 mac-implementation 均与各自远端同步，验证 `git status -sb` 无 ahead/behind 偏差
+- [x] 1.1 将本地两个 fix change 提交进 cursor 分支（`openspec/changes/fix-ios-lotmobile-preview`、`fix-mac-lotlogic-compile`），验证 `git status` 中 openspec/ 不再出现未跟踪条目
+- [x] 1.2 `git fetch origin` 并确认 cursor 与 mac-implementation 均与各自远端同步，验证 `git status -sb` 无 ahead/behind 偏差
 
 ## 2. Merge 与冲突解决
 
-- [ ] 2.1 `git merge mac-implementation` 后按 D2 解决 `store/store.ts`（cursor 写安全语义无条件优先），验证文件内冲突标记清零且 `npm test -- store` 通过
-- [ ] 2.2 解决 `main/index.ts` 与 `agent/index.ts`：取 mac 的 harness 接线、保留 cursor 的 remote/配对接线、丢弃 codex 接线，验证 TypeScript 构建（typecheck）通过
+- [x] 2.1 `git merge mac-implementation` 后按 D2 解决 `store/store.ts`（cursor 写安全语义无条件优先），验证文件内冲突标记清零且 `npm test -- store` 通过
+- [x] 2.2 解决 `main/index.ts` 与 `agent/index.ts`：取 mac 的 harness 接线、保留 cursor 的 remote/配对接线、丢弃 codex 接线，验证 TypeScript 构建（typecheck）通过
 - [ ] 2.3 解决 `App.tsx` 与 `styles.css`：以 Shell 为宿主挂载 cursor 的 MemoRail/PhonePanel/TaskStrip，验证应用可启动且双方面板均渲染（手动冒烟）
-- [ ] 2.4 按 D2 解决 `package.json`（依赖并集），丢弃 `package-lock.json` 冲突标记后 `npm install` 重新生成，验证 install 退出码 0
+- [x] 2.4 按 D2 解决 `package.json`（依赖并集），丢弃 `package-lock.json` 冲突标记后 `npm install` 重新生成，验证 install 退出码 0
 - [ ] 2.5 完成 merge 提交并跑本地门槛：`npm test` 全绿 + `verify-harness.ts`、`verify-lot-shell.tsx`、`verify-compaction.ts` 三脚本全部通过
 
 ## 3. Codex 后端移除（独立清理提交）
