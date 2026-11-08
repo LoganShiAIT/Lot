@@ -290,10 +290,47 @@ final class Session: ObservableObject {
         banner = "已放进对话输入框。点发送才会送出，现在不会执行，也不会把备忘标成完成。"
     }
 
+    enum MemoSave {
+        case saved
+        case failed(String)
+        case conflict(String)
+    }
+
+    func updateMemo(id: String, content: String, dueAt: String?, baseUpdatedAt: String) async -> MemoSave {
+        let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return .failed("备忘内容不能为空") }
+        if text.count > 4000 { return .failed("备忘最长 4000 字") }
+        if mode == .demo {
+            guard let index = memos.firstIndex(where: { $0.id == id }) else { return .failed("没有这条备忘") }
+            memos[index].content = text
+            memos[index].dueAt = dueAt?.isEmpty == false ? dueAt : nil
+            memos[index].updatedAt = ISO8601DateFormatter().string(from: Date())
+            return .saved
+        }
+        guard let client = makeClient(includeToken: true) else { return .failed(banner ?? "还没有连接电脑") }
+        var body: [String: Any] = ["content": text, "baseUpdatedAt": baseUpdatedAt]
+        if let dueAt, !dueAt.isEmpty { body["dueAt"] = dueAt } else { body["dueAt"] = NSNull() }
+        do {
+            let box: MemoBox = try await client.post("/v1/memos/\(id)", body: body)
+            upsert(box.memo)
+            markReached()
+            return .saved
+        } catch let error as LotClientError {
+            if case .http(let status, let message) = error, status == 409 {
+                return .conflict(message)
+            }
+            noteFailure(error, previous: reach)
+            return .failed(error.localizedDescription)
+        } catch {
+            noteFailure(error, previous: reach)
+            return .failed(error.localizedDescription)
+        }
+    }
+
     @discardableResult
     func addMemo(content: String, dueAt: String?, clientKey: String?) async -> Bool {
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return false }
+        guard !text.isEmpty, text.count <= 4000 else { return false }
         if mode == .demo {
             memos.insert(MemoDTO(id: UUID().uuidString, content: text, dueAt: dueAt, status: "active", source: "phone", createdAt: ISO8601DateFormatter().string(from: Date()), updatedAt: ISO8601DateFormatter().string(from: Date())), at: 0)
             return true

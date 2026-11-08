@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { STATUS_LABEL, type Memo } from './types'
 
 type Filter = 'open' | 'overdue' | 'done'
@@ -33,7 +33,7 @@ function toLocalInput(iso?: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onCollapse: () => void; onStage: (memo: Memo) => void }) {
+export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos: Memo[]; onCollapse: () => void; onStage: (memo: Memo) => void; focusToken?: number }) {
   const [text, setText] = useState('')
   const [due, setDue] = useState('')
   const [query, setQuery] = useState('')
@@ -44,7 +44,25 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
   const [draftDue, setDraftDue] = useState('')
   const [editError, setEditError] = useState('')
   const [editSaving, setEditSaving] = useState(false)
+  const [captureError, setCaptureError] = useState('')
+  const [baseUpdatedAt, setBaseUpdatedAt] = useState('')
   const clientKey = useRef<string | null>(null)
+  const captureRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'm') {
+        event.preventDefault()
+        captureRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
+    if (focusToken > 0) captureRef.current?.focus()
+  }, [focusToken])
 
   const counts = useMemo(() => {
     const active = memos.filter((m) => m.status === 'active')
@@ -78,6 +96,7 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
     setEditingId(memo.id)
     setDraft(memo.content)
     setDraftDue(toLocalInput(memo.due_at))
+    setBaseUpdatedAt(memo.updated_at ?? '')
     setEditError('')
   }
 
@@ -98,7 +117,8 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
     setEditSaving(true)
     void window.lot.updateMemo(editingId, {
       content,
-      dueAt: draftDue ? new Date(draftDue).toISOString() : null
+      dueAt: draftDue ? new Date(draftDue).toISOString() : null,
+      baseUpdatedAt
     }).then(
       (result) => {
         setEditSaving(false)
@@ -121,6 +141,7 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
     if (!clientKey.current) clientKey.current = crypto.randomUUID()
     const key = clientKey.current
     setSaving(true)
+    setCaptureError('')
     void window.lot.addMemo(content, due ? new Date(due).toISOString() : undefined, key).then(
       () => {
         setText('')
@@ -128,7 +149,10 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
         clientKey.current = null
         setSaving(false)
       },
-      () => setSaving(false)
+      () => {
+        setSaving(false)
+        setCaptureError('没有保存，刚才写的还在')
+      }
     )
   }
 
@@ -149,9 +173,11 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
         }}
       >
         <textarea
+          ref={captureRef}
           value={text}
           rows={2}
-          placeholder="直接写下来，不必先去对话里说「记一下」"
+          aria-label="备忘正文"
+          placeholder="直接写下来。Ctrl+Shift+M 或 ⌘⇧M 回到这里"
           onChange={(e) => {
             setText(e.target.value)
             if (!saving) clientKey.current = null
@@ -170,8 +196,9 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
           </label>
           <button className="primary" type="submit" disabled={!text.trim() || saving}>{saving ? '记下中…' : '记下'}</button>
         </div>
+        {captureError && <p className="edit-error">{captureError}</p>}
       </form>
-      <input className="search" value={query} placeholder="搜索备忘" onChange={(e) => setQuery(e.target.value)} />
+      <input className="search" aria-label="搜索备忘" value={query} placeholder="搜索备忘" onChange={(e) => setQuery(e.target.value)} />
       <div className="filters">
         {([
           ['open', `未完成 ${counts.open}`],
@@ -202,7 +229,7 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
                   <textarea
                     value={draft}
                     rows={4}
-                    aria-label="编辑备忘"
+                    aria-label="编辑备忘正文"
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Escape') {

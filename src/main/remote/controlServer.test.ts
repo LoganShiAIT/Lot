@@ -511,3 +511,27 @@ test('配对码过期、停止任务只走注入的处理函数', async () => {
     await server.stop()
   }
 })
+
+test('手机改正备忘必须带上原来的更新时间，超长和冲突都不会改掉原文', async () => {
+  const { store, server } = boot()
+  await server.start()
+  try {
+    const paired = await call(server, '/v1/pair', { method: 'POST', body: { code: server.issuePairCode().code, deviceName: '编辑' } })
+    const token = String(paired.json?.token)
+    const created = await call(server, '/v1/memos', { method: 'POST', token, body: { content: '原文' } })
+    const memo = created.json?.memo as { id: string; updatedAt: string }
+    const tooLong = await call(server, `/v1/memos/${memo.id}`, { method: 'POST', token, body: { content: 'x'.repeat(4001), baseUpdatedAt: memo.updatedAt } })
+    assert.equal(tooLong.status, 400)
+    assert.equal(store.getMemo(memo.id)?.content, '原文')
+    const clash = await call(server, `/v1/memos/${memo.id}`, { method: 'POST', token, body: { content: '别人的', baseUpdatedAt: '2000-01-01T00:00:00.000Z' } })
+    assert.equal(clash.status, 409)
+    assert.equal(store.getMemo(memo.id)?.content, '原文')
+    assert.equal(store.getMemo(memo.id)?.source, 'phone')
+    const saved = await call(server, `/v1/memos/${memo.id}`, { method: 'POST', token, body: { content: '改好了', baseUpdatedAt: memo.updatedAt } })
+    assert.equal(saved.status, 200)
+    assert.equal(store.getMemo(memo.id)?.content, '改好了')
+    assert.equal(store.getMemo(memo.id)?.status, 'active')
+  } finally {
+    await server.stop()
+  }
+})

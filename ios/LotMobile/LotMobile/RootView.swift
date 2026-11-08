@@ -197,6 +197,11 @@ struct MemoPhoneView: View {
     @State private var filter = "open"
     @State private var saving = false
     @State private var inflightKey: String?
+    @State private var editing: MemoDTO?
+    @State private var editDraft = ""
+    @State private var editDue = ""
+    @State private var editError = ""
+    @State private var editSaving = false
 
     private var visible: [MemoDTO] {
         session.memos.filter { memo in
@@ -217,6 +222,7 @@ struct MemoPhoneView: View {
             List {
                 Section {
                     TextField("写一条备忘", text: $draft)
+                        .accessibilityLabel("备忘正文")
                     Button(saving ? "记下中…" : "记下") {
                         let text = draft
                         guard !saving else { return }
@@ -237,6 +243,7 @@ struct MemoPhoneView: View {
                 }
                 Section {
                     TextField("搜索", text: $query)
+                        .accessibilityLabel("搜索备忘")
                     Picker("范围", selection: $filter) {
                         Text("未完成").tag("open")
                         Text("逾期").tag("overdue")
@@ -251,7 +258,45 @@ struct MemoPhoneView: View {
                     }
                     ForEach(visible) { memo in
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(memo.content).font(.body)
+                            Text(memo.content)
+                                .font(.body)
+                                .accessibilityLabel("备忘正文 \(memo.content)")
+                            if editing?.id == memo.id {
+                                TextEditor(text: $editDraft)
+                                    .font(.body)
+                                    .frame(minHeight: 88)
+                                    .accessibilityLabel("编辑备忘正文")
+                                TextField("到期，可留空", text: $editDue)
+                                    .accessibilityLabel("到期时间")
+                                if !editError.isEmpty {
+                                    Text(editError).font(.caption).foregroundStyle(LotColor.overdue)
+                                }
+                                Button(editSaving ? "保存中…" : "保存") {
+                                    guard let current = editing, !editSaving else { return }
+                                    editSaving = true
+                                    Task {
+                                        let result = await session.updateMemo(id: current.id, content: editDraft, dueAt: editDue, baseUpdatedAt: current.updatedAt)
+                                        editSaving = false
+                                        switch result {
+                                        case .saved:
+                                            editing = nil
+                                            editDraft = ""
+                                            editError = ""
+                                        case .failed(let message), .conflict(let message):
+                                            editError = message
+                                        }
+                                    }
+                                }
+                                .lotGlassButton()
+                                .disabled(editSaving || editDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                Button("取消") {
+                                    editing = nil
+                                    editDraft = ""
+                                    editDue = ""
+                                    editError = ""
+                                }
+                                .accessibilityHint("不保存，保留原来的备忘")
+                            }
                             Text(memoLine(memo)).font(.caption).foregroundStyle(memo.status == "active" && isOverdue(memo) ? LotColor.overdue : .secondary)
                             if let links = memo.links {
                                 ForEach(links.messages) { message in
@@ -260,6 +305,15 @@ struct MemoPhoneView: View {
                                 ForEach(links.tasks) { task in
                                     Text("\(statusTitle(task.status)) · \(task.title)").font(.caption)
                                 }
+                            }
+                            if memo.status == "active" && editing?.id != memo.id {
+                                Button("编辑") {
+                                    editing = memo
+                                    editDraft = memo.content
+                                    editDue = memo.dueAt ?? ""
+                                    editError = ""
+                                }
+                                .accessibilityHint("修改正文或日期。取消不会保存。")
                             }
                             if memo.status == "active" {
                                 Button("放到对话") { session.stageMemo(memo) }

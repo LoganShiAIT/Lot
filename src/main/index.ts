@@ -2,7 +2,7 @@
 import { app, BrowserWindow, Tray, Menu, Notification, nativeImage, ipcMain } from 'electron'
 import { join } from 'node:path'
 import { Agent } from './agent'
-import { LotStore, mergeSettings, type Settings, type Task } from './store/store'
+import { LotStore, MemoConflict, mergeSettings, type Settings, type Task } from './store/store'
 import { CodexManager } from './codex/manager'
 import { CodexAppServer } from './codex/appServer'
 import { trayIconPng } from './utils/icon'
@@ -43,6 +43,7 @@ function installMacMenu(): void {
         { type: 'separator' },
         { label: '设置', accelerator: 'Command+,', click: () => openUi('settings') },
         { label: '手机控制', accelerator: 'Command+Shift+P', click: () => openUi('phone') },
+        { label: '写备忘', accelerator: 'Command+Shift+M', click: () => openUi('memo') },
         { type: 'separator' },
         { role: 'quit' }
       ]
@@ -73,7 +74,7 @@ function installMacMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-function openUi(target: 'settings' | 'phone'): void {
+function openUi(target: 'settings' | 'phone' | 'memo'): void {
   showWindow()
   send('ui:open', target)
 }
@@ -295,7 +296,8 @@ function registerIpc(): void {
   ipcMain.handle('app:info', () => ({
     platform: process.platform,
     version: app.getVersion(),
-    macMenu: usesMacAppMenu()
+    macMenu: usesMacAppMenu(),
+    dataWarning: store.readError() ?? ''
   }))
   ipcMain.handle('chat:history', () => agent.getHistory())
   ipcMain.handle('task:list', () => store.listTasks())
@@ -376,14 +378,15 @@ function registerIpc(): void {
     send('memo:update', memoViews())
     return { ...m, links: store.linksForMemo(m.id) }
   })
-  ipcMain.handle('memo:update', (_e, id: string, patch: { content?: string; dueAt?: string | null }) => {
+  ipcMain.handle('memo:update', (_e, id: string, patch: { content?: string; dueAt?: string | null; baseUpdatedAt?: string }) => {
     try {
-      const m = store.updateMemo(id, { content: patch?.content, due_at: patch?.dueAt })
+      const m = store.updateMemo(id, { content: patch?.content, due_at: patch?.dueAt }, patch?.baseUpdatedAt)
       if (!m) return { ok: false, detail: '没有这条备忘' }
       send('memo:update', memoViews())
       return { ok: true, memo: { ...m, links: store.linksForMemo(m.id) } }
     } catch (err) {
-      return { ok: false, detail: err instanceof Error ? err.message : '没有保存' }
+      const conflict = err instanceof MemoConflict
+      return { ok: false, conflict, detail: err instanceof Error ? err.message : '没有保存' }
     }
   })
   ipcMain.handle('memo:complete', (_e, id: string) => {

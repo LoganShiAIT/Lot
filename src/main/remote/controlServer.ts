@@ -6,6 +6,7 @@ import type { LotStore, Memo, Task } from '../store/store'
 import { hashToken, hashesEqual, newDeviceToken, newPairCode } from './auth'
 import { loadOrCreateIdentity, rotateIdentity, type TlsIdentity } from './tlsMaterial'
 import { looksLikeDelegate } from '../agent/intent'
+import { MemoConflict } from '../store/store'
 
 const MAX_BODY = 32 * 1024
 const PAIR_TTL_MS = 5 * 60 * 1000
@@ -208,6 +209,14 @@ export class ControlServer {
         return json(res, 200, { memo: created.memo })
       }
 
+      const memoEdit = path.match(/^\/v1\/memos\/([A-Za-z0-9-]{4,80})$/)
+      if (memoEdit && method === 'POST') {
+        const edited = this.editMemo(memoEdit[1], await readJson(req))
+        if ('error' in edited && edited.error === 'conflict') return json(res, 409, edited)
+        if ('error' in edited) return json(res, edited.error === 'not_found' ? 404 : 400, edited)
+        return json(res, 200, { memo: edited.memo })
+      }
+
       const memoAction = path.match(/^\/v1\/memos\/([A-Za-z0-9-]{4,80})\/(complete|reopen)$/)
       if (memoAction && method === 'POST') {
         const memo = memoAction[2] === 'complete' ? this.deps.store.completeMemo(memoAction[1]) : this.deps.store.reopenMemo(memoAction[1])
@@ -323,9 +332,36 @@ export class ControlServer {
       .map((memo) => this.presentMemo(memo))
   }
 
+  private editMemo(id: string, body: Record<string, unknown>) {
+    const current = this.deps.store.getMemo(id)
+    if (!current) return { error: 'not_found', message: '没有这条备忘' }
+    const base = typeof body.baseUpdatedAt === 'string' ? body.baseUpdatedAt : ''
+    if (!base) return { error: 'bad_request', message: '需要带上打开时的更新时间' }
+    const content = typeof body.content === 'string' ? body.content.trim() : ''
+    if (!content) return { error: 'bad_request', message: '备忘内容不能为空' }
+    if (content.length > 4000) return { error: 'bad_request', message: '备忘最长 4000 字' }
+    let due: string | null | undefined
+    if (body.dueAt === null || body.dueAt === '') due = null
+    else if (typeof body.dueAt === 'string' && body.dueAt.trim()) {
+      if (Number.isNaN(Date.parse(body.dueAt))) return { error: 'bad_request', message: '到期时间无法解析' }
+      due = body.dueAt
+    }
+    try {
+      const memo = this.deps.store.updateMemo(id, { content, ...(due !== undefined ? { due_at: due } : {}) }, base)
+      if (!memo) return { error: 'not_found', message: '没有这条备忘' }
+      return { memo: this.presentMemo(memo) }
+    } catch (err) {
+      if (err instanceof MemoConflict) {
+        return { error: 'conflict', message: err.message, memo: this.presentMemo(current) }
+      }
+      return { error: 'bad_request', message: err instanceof Error ? err.message : '没有保存' }
+    }
+  }
+
   private createMemo(body: Record<string, unknown>) {
     const content = typeof body.content === 'string' ? body.content.trim() : ''
     if (!content) return { error: 'bad_request', message: '备忘内容不能为空' }
+    if (content.length > 4000) return { error: 'bad_request', message: '备忘最长 4000 字' }
     let due: string | undefined
     if (typeof body.dueAt === 'string' && body.dueAt.trim()) {
       if (Number.isNaN(Date.parse(body.dueAt))) return { error: 'bad_request', message: '到期时间无法解析' }
@@ -337,7 +373,7 @@ export class ControlServer {
     }
     return {
       memo: this.presentMemo(
-        this.deps.store.addMemo(content.slice(0, 500), { due_at: due, source: 'phone', clientKey: clientKey || undefined })
+        this.deps.store.addMemo(content, { due_at: due, source: 'phone', clientKey: clientKey || undefined })
       )
     }
   }

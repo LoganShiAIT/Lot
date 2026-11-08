@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { LotStore, mergeSettings, type Settings } from './store'
+import { LotStore, MemoConflict, mergeSettings, type Settings } from './store'
 
 function tempStore(): LotStore {
   return new LotStore(mkdtempSync(join(tmpdir(), 'lot-store-')))
@@ -122,6 +122,54 @@ test('编辑备忘只改正文和日期，失败时原来的记录还在', () =>
   assert.equal(store.getMemo(memo.id)?.content, '买菜和水果')
   assert.equal(store.updateMemo(memo.id, { due_at: null })?.due_at, undefined)
   assert.equal(store.updateMemo('missing', { content: '不存在' }), null)
+})
+
+test('半截 JSON 和写入失败都不会盖掉原来的备忘', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lot-torn-'))
+  const file = join(dir, 'lot-data.json')
+  const torn = '{"memos":[{"id":"keep","content":"还在"'
+  writeFileSync(file, torn)
+  const blocked = new LotStore(dir)
+  assert.match(blocked.readError() ?? '', /没有被覆盖/)
+  assert.throws(() => blocked.addMemo('新的', { source: 'manual' }), /没有被覆盖/)
+  assert.equal(readFileSync(file, 'utf8'), torn)
+  const logs: string[] = []
+  const original = console.log
+  console.log = (...args: unknown[]) => { logs.push(args.map(String).join(' ')) }
+  try {
+    const fresh = tempStore()
+    fresh.saveSettings({ model: { baseUrl: 'https://example.test/v1', model: 'demo', apiKey: 'sk-SECRET-SHOULD-NOT-LOG' } })
+  } finally {
+    console.log = original
+  }
+  assert.equal(logs.join('\n').includes('sk-SECRET-SHOULD-NOT-LOG'), false)
+
+  const liveDir = mkdtempSync(join(tmpdir(), 'lot-live-'))
+  const live = new LotStore(liveDir)
+  live.addMemo('还在', { source: 'manual' })
+  const saved = readFileSync(join(liveDir, 'lot-data.json'), 'utf8')
+  mkdirSync(join(liveDir, 'lot-data.json.tmp'))
+  assert.throws(() => live.addMemo('不会写入', { source: 'manual' }))
+  assert.equal(readFileSync(join(liveDir, 'lot-data.json'), 'utf8'), saved)
+  assert.equal(saved.includes('还在'), true)
+  assert.equal(saved.includes('不会写入'), false)
+})
+
+test('旧文件缺少备忘字段时仍保留对话，版本不对就不会覆盖', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lot-old-'))
+  writeFileSync(join(dir, 'lot-data.json'), JSON.stringify({
+    messages: [{ id: 1, conversation_id: 'default', role: 'user', content: '旧对话', kind: 'text', created_at: '2026-11-01T00:00:00.000Z' }]
+  }))
+  const store = new LotStore(dir)
+  assert.equal(store.readError(), null)
+  assert.equal(store.listMessages('default').some((m) => m.content === '旧对话'), true)
+  const memo = store.addMemo('后来记下', { source: 'manual' })
+  assert.equal(store.listMessages('default').some((m) => m.content === '旧对话'), true)
+  const stamp = memo.updated_at
+  assert.throws(() => store.updateMemo(memo.id, { content: '别人的修改' }, '2000-01-01T00:00:00.000Z'), MemoConflict)
+  assert.equal(store.getMemo(memo.id)?.content, '后来记下')
+  assert.equal(store.updateMemo(memo.id, { content: '自己的修改' }, stamp)?.content, '自己的修改')
+  assert.equal(store.getMemo(memo.id)?.status, 'active')
 })
 
 test('备忘完成可以撤销，设备摘要不含令牌哈希', () => {

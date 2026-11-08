@@ -147,11 +147,24 @@ function nonNegativeInt(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback
 }
 
+export class MemoConflict extends Error {
+  readonly conflict = true
+  constructor() {
+    super('这条备忘刚刚被改过，没有覆盖。请取消后看最新内容。')
+  }
+}
+
 export class LotStore {
   private db: DbShape
+  private persistBlocked: string | null = null
   constructor(private dir: string) {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
     this.db = this.load()
+  }
+
+  /** 原文件读不了时的说明。为空表示可以正常写入。 */
+  readError(): string | null {
+    return this.persistBlocked
   }
 
   private file(): string {
@@ -170,25 +183,32 @@ export class LotStore {
       settings: this.migrateLegacySettings(),
       seq: { message: 1, event: 1 }
     }
+    if (!existsSync(this.file())) return fresh
+    let parsed: unknown
     try {
-      const parsed = JSON.parse(readFileSync(this.file(), 'utf-8')) as Partial<DbShape>
-      // 字段级合并：旧版本数据文件可能缺少新增字段
-      return {
-        ...fresh,
-        ...parsed,
-        messages: parsed.messages === undefined ? fresh.messages : objectRecords(parsed.messages),
-        tasks: parsed.tasks === undefined ? fresh.tasks : objectRecords(parsed.tasks),
-        task_events: parsed.task_events === undefined ? fresh.task_events : objectRecords(parsed.task_events),
-        memos: parsed.memos === undefined ? fresh.memos : objectRecords(parsed.memos),
-        devices: parsed.devices === undefined ? fresh.devices : objectRecords(parsed.devices),
-        settings: normalizeSettings(parsed.settings ?? fresh.settings),
-        seq: {
-          message: nonNegativeInt(parsed.seq?.message, fresh.seq.message),
-          event: nonNegativeInt(parsed.seq?.event, fresh.seq.event)
-        }
-      }
+      parsed = JSON.parse(readFileSync(this.file(), 'utf-8'))
     } catch {
+      this.persistBlocked = '数据文件不是完整的 JSON，已停止写入，原文件没有被覆盖。'
       return fresh
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      this.persistBlocked = '数据文件结构无法识别，已停止写入，原文件没有被覆盖。'
+      return fresh
+    }
+    const record = parsed as Partial<DbShape>
+    return {
+      ...fresh,
+      ...record,
+      messages: record.messages === undefined ? fresh.messages : objectRecords(record.messages),
+      tasks: record.tasks === undefined ? fresh.tasks : objectRecords(record.tasks),
+      task_events: record.task_events === undefined ? fresh.task_events : objectRecords(record.task_events),
+      memos: record.memos === undefined ? fresh.memos : objectRecords(record.memos),
+      devices: record.devices === undefined ? fresh.devices : objectRecords(record.devices),
+      settings: normalizeSettings(record.settings ?? fresh.settings),
+      seq: {
+        message: nonNegativeInt(record.seq?.message, fresh.seq.message),
+        event: nonNegativeInt(record.seq?.event, fresh.seq.event)
+      }
     }
   }
 
@@ -207,6 +227,7 @@ export class LotStore {
   }
 
   private flush(): void {
+    if (this.persistBlocked) throw new Error(this.persistBlocked)
     const tmp = this.file() + '.tmp'
     writeFileSync(tmp, JSON.stringify(this.db), 'utf-8')
     renameSync(tmp, this.file())
@@ -331,9 +352,10 @@ export class LotStore {
     return this.db.memos.filter((m) => !status || m.status === status)
   }
 
-  updateMemo(id: string, patch: { content?: string; due_at?: string | null }): Memo | null {
+  updateMemo(id: string, patch: { content?: string; due_at?: string | null }, expectedUpdatedAt?: string): Memo | null {
     const m = this.db.memos.find((item) => item.id === id)
     if (!m) return null
+    if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== m.updated_at) throw new MemoConflict()
     let content = m.content
     if (patch.content !== undefined) {
       content = patch.content.trim()

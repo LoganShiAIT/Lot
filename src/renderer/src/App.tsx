@@ -17,6 +17,8 @@ export default function App() {
   const [modelReady, setModelReady] = useState(false)
   const [platform, setPlatform] = useState('')
   const [pendingMemoId, setPendingMemoId] = useState<string | null>(null)
+  const [dataWarning, setDataWarning] = useState('')
+  const [memoFocus, setMemoFocus] = useState(0)
   const sendingRef = useRef(false)
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -31,7 +33,10 @@ export default function App() {
     })
     void window.lot.listMemos().then(setMemos)
     void window.lot.isModelConfigured().then(setModelReady)
-    void window.lot.getAppInfo().then((info) => setPlatform(info.platform))
+    void window.lot.getAppInfo().then((info) => {
+      setPlatform(info.platform)
+      setDataWarning(info.dataWarning ?? '')
+    })
   }, [])
 
   useEffect(() => {
@@ -70,6 +75,10 @@ export default function App() {
     const offUi = window.lot.onUiOpen((target) => {
       if (target === 'settings') setShowSettings(true)
       if (target === 'phone') setShowPhone(true)
+      if (target === 'memo') {
+        setRailOpen(true)
+        setMemoFocus((n) => n + 1)
+      }
     })
     return () => {
       offDelta()
@@ -123,12 +132,13 @@ export default function App() {
         </div>
       </header>
 
+      {dataWarning && <p className="data-warning" role="alert">{dataWarning}</p>}
       {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} onSaved={() => setModelReady(true)} />}
       {showPhone && <PhonePanel onClose={() => setShowPhone(false)} />}
       <TaskStrip tasks={Object.values(tasks)} />
 
       <div className="workspace">
-        {railOpen && <MemoRail memos={memos} onCollapse={() => setRailOpen(false)} onStage={stageMemo} />}
+        {railOpen && <MemoRail memos={memos} focusToken={memoFocus} onCollapse={() => setRailOpen(false)} onStage={stageMemo} />}
         <main className="messages">
           {messages.length === 0 && (
             <div className="empty">

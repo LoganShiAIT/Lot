@@ -15,6 +15,7 @@ body {
 
 .workspace { flex: 1; display: flex; min-height: 0; }
 
+.data-warning { margin: 0; padding: 8px 16px; background: #4a2a22; color: #f3ecdf; font-size: 13px; }
 .header {
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 16px; border-bottom: 1px solid #1f262e; background: #14191f;

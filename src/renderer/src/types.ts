@@ -27,6 +27,7 @@ export interface Memo {
   status: 'active' | 'done'
   source?: 'chat' | 'manual' | 'phone'
   created_at: string
+  updated_at?: string
   links?: {
     messages: { id: number; excerpt: string }[]
     tasks: { id: string; title: string; status: string }[]
@@ -57,6 +58,7 @@ export interface AppInfo {
   platform: string
   version: string
   macMenu: boolean
+  dataWarning?: string
 }
 
 export interface LotApi {
@@ -76,7 +78,7 @@ export interface LotApi {
   stopTask: (taskId: string) => Promise<{ ok: boolean; detail?: string }>
   listMemos: () => Promise<Memo[]>
   addMemo: (content: string, dueAt?: string, clientKey?: string) => Promise<unknown>
-  updateMemo: (id: string, patch: { content?: string; dueAt?: string | null }) => Promise<{ ok: boolean; detail?: string }>
+  updateMemo: (id: string, patch: { content?: string; dueAt?: string | null; baseUpdatedAt?: string }) => Promise<{ ok: boolean; conflict?: boolean; detail?: string }>
   completeMemo: (id: string) => Promise<unknown>
   reopenMemo: (id: string) => Promise<unknown>
   deleteMemo: (id: string) => Promise<boolean>

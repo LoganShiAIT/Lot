@@ -68,7 +68,7 @@ xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destina
 
 ## 2026-11-07 安全复核
 
-这一轮在 Linux 上 `npm test` 为 33 项，`npm run typecheck` 和 `npm run build` 通过。工程结构测试用 Python 读了 Info.plist，并核对 pbxproj：手机目标里的 Swift 文件和磁盘一致，`LotLogic` 本地包路径是 `../LotLogic`，URL scheme 是 `lot`，部署目标是 iOS 17。`LastUpgradeCheck` 仍是 1500。工作流仍是 `macos-26` 上的 `npm test`、`swift test` 和 iPhone 17 / iOS 26.5 模拟器，这次没有访问 Actions。
+这一轮在 Linux 上 `npm test` 为 37 项，`npm run typecheck` 和 `npm run build` 通过。半截 JSON 不会被写成空文件，写入失败时原文件还在。手机改正备忘要带上打开时的更新时间，冲突返回 409 且不改原文。工程结构测试用 Python 读了 Info.plist，并核对 pbxproj：手机目标里的 Swift 文件和磁盘一致，`LotLogic` 本地包路径是 `../LotLogic`，URL scheme 是 `lot`，部署目标是 iOS 17。`LastUpgradeCheck` 仍是 1500。工作流仍是 `macos-26` 上的 `npm test`、`swift test` 和 iPhone 17 / iOS 26.5 模拟器，这次没有访问 Actions。
 
 `npm run pack:mac` 用 `@electron/packager` 打出未签名的 Apple Silicon `.app`。二进制是 Mach-O arm64，包标识是 `local.lot.desktop`，没有 `_CodeSignature`，也没有做 DMG。这个包没有在 Mac 上启动过。317MB 的 zip 没能放进交付目录，需要的话在本机重新执行 `npm run pack:mac`。Intel 用 `npm run pack:mac:x64`。Windows 的开发命令没有改。
 
