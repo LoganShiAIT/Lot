@@ -22,7 +22,7 @@
 
 ## 4. 推送与主线收敛
 
-- [ ] 4.1 推送 cursor 分支，验证 macos-26 CI workflow 对合并后全量代码跑绿
+- [x] 4.1 推送 cursor 分支，验证 macos-26 CI workflow 对合并后全量代码跑绿
 - [ ] 4.2 main `git merge --ff-only` cursor 后推送，验证 `origin/main` 与 cursor HEAD 指向同一提交
 - [ ] 4.3 归档 5 个已实施 change（harness-execution-module、idle-context-compaction、lot-shell、fix-ios-lotmobile-preview、fix-mac-lotlogic-compile），验证 `openspec list --specs` 出现晋升的 spec 且 `openspec list` 不再列出这 5 个 change
 
