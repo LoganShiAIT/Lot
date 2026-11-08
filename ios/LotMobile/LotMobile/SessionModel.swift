@@ -498,8 +498,14 @@ final class Session: ObservableObject {
     }
 }
 
+/// 地址校验成功的载荷。元组不满足 Checked 的 Equatable 约束，所以用结构体。
+struct PhoneEndpoint: Equatable {
+    let host: String
+    let port: Int
+}
+
 /// 与 src/main/platform.ts 的 interpretPhoneAddress 使用同一组规则。
-func interpretPhoneAddress(rawHost: String, rawPort: String) -> Result<(host: String, port: Int), String> {
+func interpretPhoneAddress(rawHost: String, rawPort: String) -> Checked<PhoneEndpoint> {
     var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
     var portText = rawPort.trimmingCharacters(in: .whitespacesAndNewlines)
     if host.isEmpty { return .failure("填写电脑上显示的局域网地址，例如 192.168.1.20") }
@@ -534,7 +540,7 @@ func interpretPhoneAddress(rawHost: String, rawPort: String) -> Result<(host: St
     if port < 1 || port > 65535 {
         return .failure("端口应是 1 到 65535。电脑上的默认端口是 47321")
     }
-    return .success((host: host, port: port))
+    return .success(PhoneEndpoint(host: host, port: port))
 }
 
 enum DemoData {
