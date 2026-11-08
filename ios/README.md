@@ -2,7 +2,7 @@
 
 配套控制端。它连接你自己电脑上已经启用的 Lot，不自带模型密钥，也不能开远程命令。
 
-这台 Linux 环境没有 Xcode，Swift 工程没有在这里编译。下面的命令要在 macOS 上跑。
+这台 Linux 环境没有 Xcode，Swift 工程没有在这里编译。真机 TLS、系统信任评估和系统相机扫码都没有在这里测过。下面的命令要在 macOS 上跑。Mac 桌面包是未签名的 `.app`，也没有在 Mac 上启动过。
 
 液态玻璃用的是 iOS 26 SDK 里的 `glassEffect(_:in:)`、`GlassEffectContainer` 和 `buttonStyle(.glass)`。这些符号在更早的 SDK 里不存在，所以这条路径要用 **Xcode 26** 构建。工程最低部署仍是 iOS 17：系统在 iOS 26 上使用原生液态玻璃；在 iOS 17–25 上同一控件是实色，不是模糊仿玻璃。没有设置 `UIDesignRequiresCompatibility`。
 

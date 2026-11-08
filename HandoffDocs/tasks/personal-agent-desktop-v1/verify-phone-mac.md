@@ -14,7 +14,8 @@
 - iPhone 工程里的「只看演示」不建立连接，也不发请求。连上之后顶部会区分正在读取、已连接和连不上；断线时列表仍留着上次读到的内容，并可以重试。
 - iPhone 的液态玻璃来自 iOS 26 SDK 的 `glassEffect`、`GlassEffectContainer` 和 `buttonStyle(.glass)`，只用在连接条和按钮上。备忘正文、对话和任务内容两边都是同一块实底。部署目标仍是 iOS 17。iOS 17–25 的这些按钮和连接条是实色，不是模糊仿玻璃。构建这条路径需要 Xcode 26。
 - 手机停止任务时，只有电脑把状态写成停止或失败才叫已确认。执行中的任务在 `turn/completed` 到来之前仍显示原状态。没有逐次审批队列，也没有「催一下」。
-- 备忘可以放进对话输入框。点发送之后，消息和因此创建的任务才带上这条备忘的 id；备忘不会因此自动完成。同一 `clientKey` 的重复提交返回原来的备忘。聊天失败不会自动再发。
+- 备忘可以放进对话输入框。点发送之后，消息和因此创建的任务才带上这条备忘的 id；备忘不会因此自动完成。同一 `clientKey` 的重复提交返回原来的备忘。这是数据文件里的去重，不是输入框自己的保护。
+- 桌面备忘栏和对话输入框另有一层本地草稿：同一次还没返回时，再点记下或发送会被拒绝。返回成功时，只有正文和到期时间都还是提交出去的那一版才清空。中途改了字或日期，旧的成功回执留着新内容。失败或取消留着文字，不会自动再发，也不会把后一次请求清掉。取消只结束本地这次等待，不会撤回已经写进数据文件的内容。编辑备忘时，若保存成功但输入框里又有了更新的字，下一次保存带上刚写成功的 `revision`。手机协议里的字段是 `baseRevision`，不是 `baseUpdatedAt`。
 
 ## 最短启动
 
@@ -47,7 +48,7 @@ xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destina
 
 2026-11-07，Linux，Node 22。没有连接真实模型，也没有读取本机密钥。
 
-- `npm test`：16 项通过。
+- 当时的 `npm test` 是 16 项。下面 2026-11-08 的记录才是当前套件，不要把 16 当成现在的结果。
 - `npm run typecheck` 通过。
 - `npm run build` 通过。
 - 真实 HTTP：未配对 401；配对后读取状态、对话、备忘；备忘写入、完成、撤销；错误码、数字配对码、空内容、非法到期时间、超大正文 413、坏 JSON、数组正文；查询串里的令牌不能代替请求头；`/v1/exec` 与 `/v1/settings` 为 404；路径里的 `..` 不会读文件；同一配对码第二次失败；解除一台设备后另一台仍可用；服务停止后连接失败，用同一令牌重新监听可以读回备忘；关掉发消息和发起执行后，旧令牌发「帮我做」得到 403，处理函数不会被调用；只关发起执行时普通消息仍可发送。
@@ -68,7 +69,9 @@ xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destina
 
 ## 2026-11-07 安全复核
 
-这一轮在 Linux 上 `npm test` 为 40 项，`npm run typecheck` 和 `npm run build` 通过。写盘失败会把内存改动撤掉，同一把 clientKey 可以再试。备忘版本是单调整数，同一毫秒里的 30 次修改不会互相覆盖。已配对请求不再占用每分钟 30 次的匿名额度。模型返回 500 时用户消息只留一条，同一把钥匙再发不会重复。手机改正备忘要带上打开时的版本号。工程结构测试用 Python 读了 Info.plist，并核对 pbxproj：手机目标里的 Swift 文件和磁盘一致，`LotLogic` 本地包路径是 `../LotLogic`，URL scheme 是 `lot`，部署目标是 iOS 17。`LastUpgradeCheck` 仍是 1500。工作流仍是 `macos-26` 上的 `npm test`、`swift test` 和 iPhone 17 / iOS 26.5 模拟器，这次没有访问 Actions。
+这一轮在 Linux 上 `npm test` 为 56 项，`npm run typecheck` 和 `npm run build` 通过。其中 8 项是审阅后放进仓库的本地草稿状态机（初稿 7 项，另加「改走又改回仍算新修订」），8 项覆盖桌面输入框适配：在途拒绝重入、成功只清未改过的正文和日期、失败沿用同一把 `clientKey`、旧回执不覆盖新请求、换备忘关联不会被旧成功清掉。状态机来自 ZCode/GLM 初稿；到期时间、`clientKey` 和备忘 id 是仓库里的适配，不是那份初稿原有的。写盘失败会把内存改动撤掉，同一把 clientKey 可以再试。半截 JSON 会在改内存之前拒绝写入。备忘版本是单调整数 `revision`，编辑请求带 `baseRevision`。同一毫秒里的 30 次修改不会互相覆盖。已配对请求不再占用每分钟 30 次的匿名额度。模型返回 500 时用户消息只留一条，同一把钥匙再发不会重复。工程结构测试用 Python 读了 Info.plist，并核对 pbxproj：手机目标里的 Swift 文件和磁盘一致，`LotLogic` 本地包路径是 `../LotLogic`，URL scheme 是 `lot`，部署目标是 iOS 17。`LastUpgradeCheck` 仍是 1500。工作流仍是 `macos-26` 上的 `npm test`、`swift test` 和 iPhone 17 / iOS 26.5 模拟器，这次没有访问 Actions。
+
+Xcode 没有在这里运行，Swift 工程没有编译。真机 TLS、系统信任评估和系统相机扫码都没有测。`npm run pack:mac` 的 Apple Silicon `.app` 未签名，也没有在 Mac 上启动。
 
 `npm run pack:mac` 用 `@electron/packager` 打出未签名的 Apple Silicon `.app`。二进制是 Mach-O arm64，包标识是 `local.lot.desktop`，没有 `_CodeSignature`，也没有做 DMG。这个包没有在 Mac 上启动过。317MB 的 zip 没能放进交付目录，需要的话在本机重新执行 `npm run pack:mac`。Intel 用 `npm run pack:mac:x64`。Windows 的开发命令没有改。
 

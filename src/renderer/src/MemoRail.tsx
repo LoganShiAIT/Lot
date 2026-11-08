@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { baseRevisionAfterSave, SubmitDraft } from '../../shared/submit-draft'
 import { STATUS_LABEL, type Memo } from './types'
 
 type Filter = 'open' | 'overdue' | 'done'
@@ -46,7 +47,9 @@ export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos
   const [editSaving, setEditSaving] = useState(false)
   const [captureError, setCaptureError] = useState('')
   const [baseRevision, setBaseRevision] = useState(0)
-  const clientKey = useRef<string | null>(null)
+  const captureDraft = useRef(new SubmitDraft())
+  const editDraft = useRef(new SubmitDraft())
+  const editRequest = useRef<number | null>(null)
   const captureRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
@@ -92,65 +95,103 @@ export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos
       })
   }, [memos, filter, query])
 
+  const showCapture = (): void => {
+    setText(captureDraft.current.getText())
+    setDue(captureDraft.current.getDue())
+    setSaving(captureDraft.current.isPending())
+  }
+
+  const showEdit = (): void => {
+    setDraft(editDraft.current.getText())
+    setDraftDue(editDraft.current.getDue())
+    setEditSaving(editDraft.current.isPending())
+  }
+
   const beginEdit = (memo: Memo): void => {
+    const pending = editRequest.current
+    if (pending !== null) {
+      editDraft.current.cancel(pending)
+      editRequest.current = null
+    }
+    editDraft.current.setFields(memo.content, toLocalInput(memo.due_at))
     setEditingId(memo.id)
-    setDraft(memo.content)
-    setDraftDue(toLocalInput(memo.due_at))
+    showEdit()
     setBaseRevision(memo.revision ?? 0)
     setEditError('')
   }
 
   const cancelEdit = (): void => {
+    const pending = editRequest.current
+    if (pending !== null) {
+      editDraft.current.cancel(pending)
+      editRequest.current = null
+    }
     setEditingId(null)
     setDraft('')
     setDraftDue('')
     setEditError('')
+    setEditSaving(false)
   }
 
   const saveEdit = (): void => {
-    if (!editingId || editSaving) return
-    const content = draft.trim()
-    if (!content) {
+    if (!editingId || editDraft.current.isPending()) return
+    if (!editDraft.current.getText().trim()) {
       setEditError('备忘内容不能为空')
       return
     }
+    const snap = editDraft.current.begin(() => 'edit')
+    editRequest.current = snap.id
+    const revision = baseRevision
     setEditSaving(true)
+    setEditError('')
     void window.lot.updateMemo(editingId, {
-      content,
-      dueAt: draftDue ? new Date(draftDue).toISOString() : null,
-      baseRevision
+      content: snap.text.trim(),
+      dueAt: snap.due ? new Date(snap.due).toISOString() : null,
+      baseRevision: revision
     }).then(
       (result) => {
-        setEditSaving(false)
         if (!result.ok) {
+          editDraft.current.failure(snap.id)
+          if (editRequest.current === snap.id) editRequest.current = null
+          showEdit()
           setEditError(result.detail ?? '没有保存')
           return
         }
-        cancelEdit()
+        const receipt = editDraft.current.success(snap.id)
+        if (editRequest.current === snap.id) editRequest.current = null
+        if (receipt === 'cleared') {
+          setEditingId(null)
+          setDraft('')
+          setDraftDue('')
+          setEditError('')
+          setEditSaving(false)
+          return
+        }
+        showEdit()
+        if (receipt === 'kept') setBaseRevision(baseRevisionAfterSave(receipt, revision, result.memo?.revision))
       },
       () => {
-        setEditSaving(false)
+        editDraft.current.failure(snap.id)
+        if (editRequest.current === snap.id) editRequest.current = null
+        showEdit()
         setEditError('没有保存，刚才写的还在')
       }
     )
   }
 
   const add = (): void => {
-    const content = text.trim()
-    if (!content || saving) return
-    if (!clientKey.current) clientKey.current = crypto.randomUUID()
-    const key = clientKey.current
+    if (!captureDraft.current.getText().trim() || captureDraft.current.isPending()) return
+    const snap = captureDraft.current.begin(() => crypto.randomUUID())
     setSaving(true)
     setCaptureError('')
-    void window.lot.addMemo(content, due ? new Date(due).toISOString() : undefined, key).then(
+    void window.lot.addMemo(snap.text.trim(), snap.due ? new Date(snap.due).toISOString() : undefined, snap.clientKey).then(
       () => {
-        setText('')
-        setDue('')
-        clientKey.current = null
-        setSaving(false)
+        captureDraft.current.success(snap.id)
+        showCapture()
       },
       () => {
-        setSaving(false)
+        captureDraft.current.failure(snap.id)
+        showCapture()
         setCaptureError('没有保存，刚才写的还在')
       }
     )
@@ -179,8 +220,8 @@ export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos
           aria-label="备忘正文"
           placeholder="直接写下来。Ctrl+Shift+M 或 ⌘⇧M 回到这里"
           onChange={(e) => {
-            setText(e.target.value)
-            if (!saving) clientKey.current = null
+            captureDraft.current.setFields(e.target.value, due)
+            showCapture()
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -192,7 +233,10 @@ export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos
         <div className="capture-row">
           <label>
             到期
-            <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} />
+            <input type="datetime-local" value={due} onChange={(e) => {
+              captureDraft.current.setFields(text, e.target.value)
+              showCapture()
+            }} />
           </label>
           <button className="primary" type="submit" disabled={!text.trim() || saving}>{saving ? '记下中…' : '记下'}</button>
         </div>
@@ -230,7 +274,10 @@ export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos
                     value={draft}
                     rows={4}
                     aria-label="编辑备忘正文"
-                    onChange={(e) => setDraft(e.target.value)}
+                    onChange={(e) => {
+                      editDraft.current.setFields(e.target.value, draftDue)
+                      showEdit()
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Escape') {
                         e.preventDefault()
@@ -244,7 +291,10 @@ export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos
                   />
                   <label>
                     到期
-                    <input type="datetime-local" value={draftDue} onChange={(e) => setDraftDue(e.target.value)} />
+                    <input type="datetime-local" value={draftDue} onChange={(e) => {
+                      editDraft.current.setFields(draft, e.target.value)
+                      showEdit()
+                    }} />
                   </label>
                   {editError && <p className="edit-error">{editError}</p>}
                   <div className="memo-card-actions">
