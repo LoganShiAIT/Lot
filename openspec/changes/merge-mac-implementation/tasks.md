@@ -9,15 +9,15 @@
 
 - [x] 2.1 `git merge mac-implementation` 后按 D2 解决 `store/store.ts`（cursor 写安全语义无条件优先），验证文件内冲突标记清零且 `npm test -- store` 通过
 - [x] 2.2 解决 `main/index.ts` 与 `agent/index.ts`：取 mac 的 harness 接线、保留 cursor 的 remote/配对接线、丢弃 codex 接线，验证 TypeScript 构建（typecheck）通过
-- [ ] 2.3 解决 `App.tsx` 与 `styles.css`：以 Shell 为宿主挂载 cursor 的 MemoRail/PhonePanel/TaskStrip，验证应用可启动且双方面板均渲染（手动冒烟）
+- [x] 2.3 解决 `App.tsx` 与 `styles.css`：以 Shell 为宿主挂载 cursor 的 MemoRail/PhonePanel/TaskStrip，验证应用可启动且双方面板均渲染（手动冒烟）
 - [x] 2.4 按 D2 解决 `package.json`（依赖并集），丢弃 `package-lock.json` 冲突标记后 `npm install` 重新生成，验证 install 退出码 0
-- [ ] 2.5 完成 merge 提交并跑本地门槛：`npm test` 全绿 + `verify-harness.ts`、`verify-lot-shell.tsx`、`verify-compaction.ts` 三脚本全部通过
+- [x] 2.5 完成 merge 提交并跑本地门槛：`npm test` 全绿 + `verify-harness.ts`、`verify-lot-shell.tsx`、`verify-compaction.ts` 三脚本全部通过
 
 ## 3. Codex 后端移除（独立清理提交）
 
-- [ ] 3.1 删除 `src/main/codex/` 及 main/agent/preload 中的残留引用，验证全库 `grep -ri codex src/ scripts/ package.json` 仅剩 D4 允许的历史 kind 值与文档性引用
-- [ ] 3.2 清理 renderer 侧引用（`types.ts`、`PhonePanel.tsx`、`App.tsx`、`styles.css` 的标签与 IPC 类型），同时保留 `kind: 'codex'` 历史值的读取展示，验证含该 kind 的 fixture 在测试中正常渲染
-- [ ] 3.3 清理脚本与文档：删除 `scripts/verify-codex.ts`、处理 `verify-e2e.ts`、更新 `package.json` scripts 与 README，验证 `npm test` 与现存 verify 脚本全绿
+- [x] 3.1 删除 `src/main/codex/` 及 main/agent/preload 中的残留引用，验证全库 `grep -ri codex src/ scripts/ package.json` 仅剩 D4 允许的历史 kind 值与文档性引用
+- [x] 3.2 清理 renderer 侧引用（`types.ts`、`PhonePanel.tsx`、`App.tsx`、`styles.css` 的标签与 IPC 类型），同时保留 `kind: 'codex'` 历史值的读取展示，验证含该 kind 的 fixture 在测试中正常渲染
+- [x] 3.3 清理脚本与文档：删除 `scripts/verify-codex.ts`、处理 `verify-e2e.ts`、更新 `package.json` scripts 与 README，验证 `npm test` 与现存 verify 脚本全绿
 - [ ] 3.4 提交清理提交并重跑 D5-1/2 门槛（`npm test` + 三 verify 脚本），验证全部通过
 
 ## 4. 推送与主线收敛

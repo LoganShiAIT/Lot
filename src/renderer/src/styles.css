@@ -80,12 +80,6 @@ button.ghost.danger:active:not(:disabled) { background: var(--lot-danger-border)
   border-radius: var(--lot-radius-sm); padding: 8px 10px; overflow-x: auto; margin-top: 6px;
 }
 
-.codex-bar {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 16px; border-top: 1px solid var(--lot-border); background: var(--lot-surface);
-}
-.codex-status { font-size: var(--lot-font-size-sm); color: var(--lot-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 .composer {
   display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 16px;
   border-top: 1px solid var(--lot-border); background: var(--lot-surface);

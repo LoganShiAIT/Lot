@@ -74,7 +74,6 @@ export interface LotApi {
   getSettings: () => Promise<{ model: { baseUrl: string; model: string; apiKey?: string } | null; codex?: { cwd?: string }; harness?: { command?: string; cwd?: string }; remote?: RemoteStatus }>
   saveSettings: (settings: unknown) => Promise<boolean>
   isModelConfigured: () => Promise<boolean>
-  probeCodex: () => Promise<{ ok: boolean; detail: string }>
   listTasks: () => Promise<Task[]>
   onTaskUpdate: (cb: (task: Task) => void) => () => void
   appendTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
