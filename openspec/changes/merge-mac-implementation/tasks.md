@@ -18,7 +18,7 @@
 - [x] 3.1 删除 `src/main/codex/` 及 main/agent/preload 中的残留引用，验证全库 `grep -ri codex src/ scripts/ package.json` 仅剩 D4 允许的历史 kind 值与文档性引用
 - [x] 3.2 清理 renderer 侧引用（`types.ts`、`PhonePanel.tsx`、`App.tsx`、`styles.css` 的标签与 IPC 类型），同时保留 `kind: 'codex'` 历史值的读取展示，验证含该 kind 的 fixture 在测试中正常渲染
 - [x] 3.3 清理脚本与文档：删除 `scripts/verify-codex.ts`、处理 `verify-e2e.ts`、更新 `package.json` scripts 与 README，验证 `npm test` 与现存 verify 脚本全绿
-- [ ] 3.4 提交清理提交并重跑 D5-1/2 门槛（`npm test` + 三 verify 脚本），验证全部通过
+- [x] 3.4 提交清理提交并重跑 D5-1/2 门槛（`npm test` + 三 verify 脚本），验证全部通过
 
 ## 4. 推送与主线收敛
 
