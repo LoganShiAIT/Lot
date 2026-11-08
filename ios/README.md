@@ -20,6 +20,6 @@ xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destina
 ```
 
 4. 真机需要在 Xcode 里填写你的 Development Team，并把该 target 的 `CODE_SIGNING_ALLOWED` 改回允许签名。工程目前为了模拟器原型关闭了签名。
-5. 打开 App。手动填写，或让系统相机打开 `lot://` 链接。确认页会写出地址、端口、指纹和配对码。这里没有跑过 Xcode，不能把 Swift 信任判断、证书字段读取或系统相机扫码当成已经在真机上成功。`SecCertificateCopyValues` 的字段形状如果和源码里的假设不一致，手机会拒绝连接，而不会改成接受。
+5. 打开 App。手动填写，或让系统相机打开 `lot://` 链接。确认页会写出地址、端口、指纹和配对码。已经配对时要再点“替换当前配对”才会发送。演示模式不会发送。这里没有跑过 Xcode，不能把系统信任评估或系统相机扫码当成已经在真机上成功。手机工程不再调用 macOS 专有的 `SecCertificateCopyValues`。
 
 协议由桌面端 `src/main/remote/controlServer.ts` 提供。未配对的请求会被拒绝。

@@ -25,6 +25,9 @@ final class Session: ObservableObject {
     @Published var port = "47321"
     @Published var fingerprint = UserDefaults.standard.string(forKey: "lot.certFingerprint") ?? ""
     @Published var pendingPair: PairPayload?
+    @Published var pendingReplacesTrusted = false
+    private var pendingStagedAt: Date?
+    private var usedPairCodes: Set<String>
     @Published var code = ""
     @Published var deviceName = "我的 iPhone"
     @Published var status: StatusDTO?
@@ -57,6 +60,7 @@ final class Session: ObservableObject {
         }
         composeDraft = defaults.string(forKey: "lot.composeDraft") ?? ""
         pendingMemoId = defaults.string(forKey: "lot.pendingMemoId")
+        usedPairCodes = Set(defaults.stringArray(forKey: "lot.usedPairCodes") ?? [])
     }
 
     var isDemo: Bool { mode == .demo }
@@ -87,6 +91,8 @@ final class Session: ObservableObject {
 
     func enterDemo() {
         pendingPair = nil
+        pendingReplacesTrusted = false
+        pendingStagedAt = nil
         mode = .demo
         token = nil
         reach = .unknown
@@ -100,6 +106,8 @@ final class Session: ObservableObject {
 
     func disconnect() {
         pendingPair = nil
+        pendingReplacesTrusted = false
+        pendingStagedAt = nil
         KeychainStore.delete(account: "device")
         token = nil
         mode = .signedOut
@@ -114,30 +122,93 @@ final class Session: ObservableObject {
     }
 
     func stagePairLink(_ raw: String) {
-        switch parsePairLink(raw) {
-        case .success(let payload):
-            pendingPair = payload
-            banner = "已读到配对链接。请对照电脑屏幕，确认后再配对。这一步还没有连接。"
-        case .failure(let message):
+        let admission = admitPairLink(
+            raw: raw,
+            modeIsDemo: mode == .demo,
+            hasTrustedDevice: token != nil && mode == .live,
+            trustedFingerprint: fingerprint,
+            pending: pendingPair,
+            usedCodes: usedPairCodes,
+            now: Date()
+        )
+        switch admission {
+        case .alreadyPending:
+            banner = "这个链接已经在确认页里，不会再次发送。"
+        case .reject(let message):
             pendingPair = nil
+            pendingReplacesTrusted = false
+            pendingStagedAt = nil
             banner = message
+        case .showConfirm(let payload, let replacesTrusted):
+            pendingPair = payload
+            pendingReplacesTrusted = replacesTrusted
+            pendingStagedAt = Date()
+            banner = replacesTrusted
+                ? "已经配对过。这个链接还没有换掉当前电脑，也没有发送。"
+                : "已读到配对链接。还没有连接，也没有发送。"
         }
     }
 
     func cancelPendingPair() {
         pendingPair = nil
+        pendingReplacesTrusted = false
+        pendingStagedAt = nil
         banner = nil
     }
 
-    func confirmPendingPair() async {
-        guard let pending = pendingPair else { return }
-        host = pending.host
-        port = String(pending.port)
-        fingerprint = pending.fingerprint
-        code = pending.code
-        pendingPair = nil
-        if mode == .demo { mode = .signedOut }
-        await pair()
+    func confirmPendingPair(allowReplacement: Bool) async {
+        guard let pending = pendingPair, let stagedAt = pendingStagedAt else { return }
+        if busy { return }
+        switch maySendPairing(
+            modeIsDemo: mode == .demo,
+            replacesTrusted: pendingReplacesTrusted,
+            confirmedReplacement: allowReplacement,
+            stagedAt: stagedAt,
+            now: Date(),
+            code: pending.code,
+            usedCodes: usedPairCodes
+        ) {
+        case .refuse(let message):
+            banner = message
+            return
+        case .send:
+            break
+        }
+        guard let client = makeClient(host: pending.host, port: String(pending.port), fingerprint: pending.fingerprint, includeToken: false, persistFingerprint: false) else {
+            return
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            let paired: PairDTO = try await client.post("/v1/pair", body: ["code": pending.code, "deviceName": deviceName])
+            token = paired.token
+            let stored = KeychainStore.save(account: "device", secret: paired.token)
+            host = pending.host
+            port = String(pending.port)
+            fingerprint = pending.fingerprint
+            code = pending.code
+            defaults.set(host, forKey: "lot.host")
+            defaults.set(port, forKey: "lot.port")
+            defaults.set(fingerprint, forKey: "lot.certFingerprint")
+            defaults.set(deviceName, forKey: "lot.deviceName")
+            rememberUsedCode(pending.code)
+            pendingPair = nil
+            pendingReplacesTrusted = false
+            pendingStagedAt = nil
+            mode = .live
+            banner = nil
+            await refresh()
+            if !stored && banner == nil {
+                banner = "已配对，但令牌没能写入钥匙串。这次打开期间还能用，完全退出 App 后要重新配对。"
+            }
+        } catch {
+            banner = error.localizedDescription
+        }
+    }
+
+    private func rememberUsedCode(_ code: String) {
+        usedPairCodes.insert(code)
+        defaults.set(Array(usedPairCodes.suffix(20)), forKey: "lot.usedPairCodes")
     }
 
     func pair() async {
@@ -348,12 +419,21 @@ final class Session: ObservableObject {
         }
     }
 
-    private func makeClient(includeToken: Bool) -> LotClient? {
+    private func makeClient(
+        host rawHost: String? = nil,
+        port rawPort: String? = nil,
+        fingerprint rawFingerprint: String? = nil,
+        includeToken: Bool,
+        persistFingerprint: Bool = true
+    ) -> LotClient? {
         if mode == .demo {
             banner = "演示模式没有连接电脑，也不会发送请求。"
             return nil
         }
-        switch interpretPhoneAddress(rawHost: host, rawPort: port) {
+        let chosenHost = rawHost ?? host
+        let chosenPort = rawPort ?? port
+        let chosenFingerprint = rawFingerprint ?? fingerprint
+        switch interpretPhoneAddress(rawHost: chosenHost, rawPort: chosenPort) {
         case .failure(let message):
             banner = message
             return nil
@@ -362,12 +442,14 @@ final class Session: ObservableObject {
                 banner = "地址无法识别。请填电脑上显示的局域网地址，例如 192.168.1.20"
                 return nil
             }
-            guard normalizeFingerprint(fingerprint) != nil else {
+            guard normalizeFingerprint(chosenFingerprint) != nil else {
                 banner = "先对照电脑屏幕填写证书指纹。不要选择信任所有证书，也不要跳过验证。"
                 return nil
             }
-            UserDefaults.standard.set(fingerprint, forKey: "lot.certFingerprint")
-            return LotClient(base: url, token: includeToken ? token : nil, fingerprint: fingerprint)
+            if persistFingerprint {
+                defaults.set(chosenFingerprint, forKey: "lot.certFingerprint")
+            }
+            return LotClient(base: url, token: includeToken ? token : nil, fingerprint: chosenFingerprint)
         }
     }
 }

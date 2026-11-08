@@ -68,7 +68,7 @@ xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destina
 
 ## 2026-11-07 安全复核
 
-这一轮在 Linux 上 `npm test` 为 30 项，`npm run typecheck` 和 `npm run build` 通过。握手实际连的是 127.0.0.1，以及查找结果被固定到 127.0.0.1 的 `lot.local`。不在证书里的域名会在这次握手里被拒绝。`192.0.2.20` 只拿来调用 Node 的 `checkServerIdentity`，对象是服务器出示的那张证书；没有向这个地址发起连接，也没有手机参与。过期证书、另一张证书、损坏文件和删不掉的旧文件都有测试。配对链接的解析测试拒绝明文、多余字段和回环地址。没有访问 Actions，也没有把 CI 写成通过。Swift 只增加了源码和纯逻辑测试，没有 Xcode 编译。
+这一轮在 Linux 上 `npm test` 为 31 项，`npm run typecheck` 和 `npm run build` 通过。新增的配对确认测试覆盖重复打开不重置 5 分钟、已配对设备不会被普通确认换掉、演示模式不发送、用过的码拒绝，以及指纹和系统评估缺一就取消。握手实际连的是 127.0.0.1，以及查找结果被固定到 127.0.0.1 的 `lot.local`。不在证书里的域名会在这次握手里被拒绝。`192.0.2.20` 只拿来调用 Node 的 `checkServerIdentity`，对象是服务器出示的那张证书；没有向这个地址发起连接，也没有手机参与。过期证书、另一张证书、损坏文件和删不掉的旧文件都有测试。配对链接的解析测试拒绝明文、多余字段和回环地址。没有访问 Actions，也没有把 CI 写成通过。Swift 只增加了源码和纯逻辑测试，没有 Xcode 编译。
 
 修过的问题：
 
@@ -84,7 +84,7 @@ xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destina
 - 删掉备忘不会删掉已经写下的对话。之后的新消息不会再挂上这个 id。
 - 聊天处理失败只进入一次，不会自动再请求。
 
-还留着的风险：证书是本机自签。防中间人靠你核对 SHA-256 指纹，不是靠系统里已经信任的证书机构。苹果 TN2232 写明，一旦用 useCredential 放行，系统不再采用信任对象原来的评估结果，所以手机还要自己检查有效期和主机名。换一张证书但人没有重新核对，不能算防住了中间人。默认仍然只绑定 127.0.0.1，不打开路由端口，也不使用云中继。Swift 没有在这里用 Xcode 编译，系统相机扫码也没有在真机上试过。
+还留着的风险：证书是本机自签。防中间人靠你核对 SHA-256 指纹，不是靠系统里已经信任的证书机构。苹果 TN2232 写明，一旦用 useCredential 放行，系统不再采用信任对象原来的评估结果。所以手机先核对指纹，再把这张叶子证书设成唯一锚点，用 SecPolicyCreateSSL 按本次主机名做系统评估；评估失败就取消，不会放行。换一张证书但人没有重新核对，不能算防住了中间人。这张自签叶子证书被 iOS 当成锚点之后，系统评估会不会因为 CA 位而失败，这里没有 Xcode，不能下结论。失败时连接会被取消，不会改成接受。默认仍然只绑定 127.0.0.1，不打开路由端口，也不使用云中继。系统相机扫码也没有在真机上试过。
 
 ## 安全限制
 
@@ -99,5 +99,6 @@ xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destina
 - 发消息和发起执行的开关存在服务进程上。保存设置时会停掉旧监听再用新开关启动。旧令牌还在，但越权请求会被拒绝。
 - 令牌只以 SHA-256 存在电脑上。手机端放在钥匙串，不放进 UserDefaults。地址和端口会记在 UserDefaults，这两项不是密钥。
 - 展示的局域网地址会跳过 docker、WSL、虚拟网卡和常见 VPN 网卡。跳过之后如果一个地址都没有，界面会说明没找到，而不是拿网桥地址充数。
-- iOS 的 `NSAllowsLocalNetworking` 仍在，没有打开任意网站访问。自签证书不靠这条例外放行。URLSession 只在指纹、有效期和本次主机名都通过时使用该凭据。读不到证书上的有效期或使用者可选名称时取消，不改成接受。这段读取用的是 `SecCertificateCopyValues`，没有在 Xcode 里跑过。
+- iOS 的 `NSAllowsLocalNetworking` 仍在，没有打开任意网站访问。自签证书不靠这条例外放行。`SecCertificateCopyValues` 和 `kSecPropertyKey*` 只在 macOS，已经从手机工程删掉。iOS 路径用的是 `SecTrustCopyCertificateChain`、`SecCertificateCopyData`、`SecPolicyCreateSSL`、`SecTrustSetAnchorCertificates`、`SecTrustSetAnchorCertificatesOnly`、`SecTrustSetNetworkFetchAllowed` 和 `SecTrustEvaluateWithError`，外加 CryptoKit 的 SHA-256。指纹不符就取消，不会先把别人的证书设成锚点。评估不通过也不会 `useCredential`。
+- 已经配对的手机打开另一条链接时，确认页变成“替换当前配对”。普通确认不会发送。演示模式只显示链接，不发请求。同一个链接再打开不会把 5 分钟计时重置。用过的配对码会拒绝。这些规则有 Node 测试；Swift 源里有同样的测试，没有编译。
 - 更换证书会写新的密钥文件、解除全部手机并重启监听。旧手机要重新对照指纹、重新配对。解除配对会清掉手机上的令牌。

@@ -40,7 +40,11 @@ private struct PairConfirmSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text("还没有连接，也没有发送配对码。请对照电脑屏幕上的地址和指纹。确认后只发送这一次配对，不会执行任务。")
+                    Text(session.mode == .demo
+                         ? "演示模式只显示这个链接，不会发送配对，也不会连接电脑。"
+                         : session.pendingReplacesTrusted
+                         ? "这台手机已经配对过。下面的链接还没有换掉当前电脑。只有点“替换当前配对”才会发送新的配对码。"
+                         : "还没有连接，也没有发送配对码。请对照电脑屏幕上的地址和指纹。确认后只发送这一次配对，不会执行任务。")
                         .font(.footnote)
                 }
                 Section("将要连接") {
@@ -52,11 +56,25 @@ private struct PairConfirmSheet: View {
                     Text("配对码 \(pending.code)")
                 }
                 Section {
-                    Button(session.busy ? "正在配对…" : "确认配对") { Task { await session.confirmPendingPair() } }
+                    if session.mode == .demo {
+                        Button("关闭") { session.cancelPendingPair() }
+                    } else if session.pendingReplacesTrusted {
+                        Button(session.busy ? "正在配对…" : "替换当前配对") {
+                            Task { await session.confirmPendingPair(allowReplacement: true) }
+                        }
                         .lotGlassButton()
                         .disabled(session.busy)
-                    Button("取消") { session.cancelPendingPair() }
+                    } else {
+                        Button(session.busy ? "正在配对…" : "确认配对") {
+                            Task { await session.confirmPendingPair(allowReplacement: false) }
+                        }
+                        .lotGlassButton()
                         .disabled(session.busy)
+                    }
+                    if session.mode != .demo {
+                        Button("取消") { session.cancelPendingPair() }
+                            .disabled(session.busy)
+                    }
                 }
             }
             .navigationTitle("确认配对")

@@ -58,5 +58,8 @@ final class ServerTrustTests: XCTestCase {
             .cancel
         )
         XCTAssertNil(normalizeFingerprint("short"))
+        XCTAssertEqual(credentialAfterSystemTrust(pinMatches: true, systemEvaluationSucceeded: false), .cancel)
+        XCTAssertEqual(credentialAfterSystemTrust(pinMatches: false, systemEvaluationSucceeded: true), .cancel)
+        XCTAssertEqual(credentialAfterSystemTrust(pinMatches: true, systemEvaluationSucceeded: true), .usePinnedCredential)
     }
 }

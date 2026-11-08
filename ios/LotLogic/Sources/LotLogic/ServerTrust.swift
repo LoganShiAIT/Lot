@@ -30,10 +30,9 @@ public func normalizeFingerprint(_ raw: String) -> String? {
     return hex
 }
 
-/// 苹果 TN2232：用 useCredential 放行时，系统不再采用信任对象原来的评估结果。
-/// 所以这里自己检查三件事，缺一就取消：
-/// 证书身份是用户核对过的叶子证书 SHA-256；有效期包含现在；请求的主机在使用者可选名称里。
-/// 不提供“忽略主机名”或“接受任意证书”的结果。
+/// 策略规格，给纯逻辑测试用。iOS 上没有公开 API 能读出这些字段，
+/// 所以真机路径不靠这个函数代替系统评估。
+/// 指纹、有效期、主机名缺一就取消。没有“忽略主机名”或“接受任意证书”。
 public func decidePinnedTrust(
     userConfirmedFingerprint: String,
     leaf: PresentedLeaf,
@@ -58,4 +57,25 @@ public func decidePinnedTrust(
     let named = leaf.dnsNames.contains { $0.lowercased() == host }
         || leaf.ipAddresses.contains { $0 == host }
     return named ? .usePinnedCredential : .cancel
+}
+
+public func leafPinMatches(userConfirmedFingerprint: String, leafSha256Hex: String) -> Bool {
+    guard let expected = normalizeFingerprint(userConfirmedFingerprint),
+          let actual = normalizeFingerprint(leafSha256Hex),
+          expected.count == actual.count else {
+        return false
+    }
+    let left = Array(expected.utf8)
+    let right = Array(actual.utf8)
+    var diff: UInt8 = 0
+    for index in left.indices {
+        diff |= left[index] ^ right[index]
+    }
+    return diff == 0
+}
+
+/// 只有指纹和系统信任评估都通过，才允许 useCredential。
+/// 系统评估负责有效期和 SecPolicyCreateSSL 的主机名；这里不再单独放行。
+public func credentialAfterSystemTrust(pinMatches: Bool, systemEvaluationSucceeded: Bool) -> ServerTrustDecision {
+    pinMatches && systemEvaluationSucceeded ? .usePinnedCredential : .cancel
 }
