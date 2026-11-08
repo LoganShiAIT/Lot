@@ -12,7 +12,7 @@
     "pack:mac:x64": "npm run build && node scripts/pack-mac.mjs --arch=x64",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/main/store/store.test.ts src/main/platform.test.ts src/main/agent/intent.test.ts src/main/agent/handoff.test.ts src/main/remote/controlServer.test.ts src/main/remote/tlsMaterial.test.ts src/main/remote/pairLink.test.ts src/main/remote/pairAdmission.test.ts src/main/iosProject.test.ts",
+    "test": "tsx --test src/main/store/store.test.ts src/main/platform.test.ts src/main/agent/intent.test.ts src/main/agent/handoff.test.ts src/main/remote/controlServer.test.ts src/main/remote/tlsMaterial.test.ts src/main/remote/pairLink.test.ts src/main/remote/pairAdmission.test.ts src/main/iosProject.test.ts src/main/packIgnore.test.ts",
     "verify:codex": "tsx scripts/verify-codex.ts"
   },
   "dependencies": {
