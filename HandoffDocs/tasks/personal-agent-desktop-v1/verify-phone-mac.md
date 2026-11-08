@@ -68,7 +68,11 @@ xcodebuild -project ios/LotMobile/LotMobile.xcodeproj -scheme LotMobile -destina
 
 ## 2026-11-07 安全复核
 
-这一轮在 Linux 上 `npm test` 为 31 项，`npm run typecheck` 和 `npm run build` 通过。新增的配对确认测试覆盖重复打开不重置 5 分钟、已配对设备不会被普通确认换掉、演示模式不发送、用过的码拒绝，以及指纹和系统评估缺一就取消。握手实际连的是 127.0.0.1，以及查找结果被固定到 127.0.0.1 的 `lot.local`。不在证书里的域名会在这次握手里被拒绝。`192.0.2.20` 只拿来调用 Node 的 `checkServerIdentity`，对象是服务器出示的那张证书；没有向这个地址发起连接，也没有手机参与。过期证书、另一张证书、损坏文件和删不掉的旧文件都有测试。配对链接的解析测试拒绝明文、多余字段和回环地址。没有访问 Actions，也没有把 CI 写成通过。Swift 只增加了源码和纯逻辑测试，没有 Xcode 编译。
+这一轮在 Linux 上 `npm test` 为 33 项，`npm run typecheck` 和 `npm run build` 通过。工程结构测试用 Python 读了 Info.plist，并核对 pbxproj：手机目标里的 Swift 文件和磁盘一致，`LotLogic` 本地包路径是 `../LotLogic`，URL scheme 是 `lot`，部署目标是 iOS 17。`LastUpgradeCheck` 仍是 1500。工作流仍是 `macos-26` 上的 `npm test`、`swift test` 和 iPhone 17 / iOS 26.5 模拟器，这次没有访问 Actions。
+
+`npm run pack:mac` 用 `@electron/packager` 打出未签名的 Apple Silicon `.app`。二进制是 Mach-O arm64，包标识是 `local.lot.desktop`，没有 `_CodeSignature`，也没有做 DMG。这个包没有在 Mac 上启动过。317MB 的 zip 没能放进交付目录，需要的话在本机重新执行 `npm run pack:mac`。Intel 用 `npm run pack:mac:x64`。Windows 的开发命令没有改。
+
+握手实际连的是 127.0.0.1，以及查找结果被固定到 127.0.0.1 的 `lot.local`。不在证书里的域名会在这次握手里被拒绝。`192.0.2.20` 只拿来调用 Node 的 `checkServerIdentity`，对象是服务器出示的那张证书；没有向这个地址发起连接，也没有手机参与。过期证书、另一张证书、损坏文件和删不掉的旧文件都有测试。配对链接的解析测试拒绝明文、多余字段和回环地址。没有访问 Actions，也没有把 CI 写成通过。Swift 只增加了源码和纯逻辑测试，没有 Xcode 编译。
 
 修过的问题：
 

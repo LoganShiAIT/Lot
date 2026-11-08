@@ -40,6 +40,8 @@ const api = {
   listMemos: (): Promise<unknown[]> => ipcRenderer.invoke('memo:list'),
   addMemo: (content: string, dueAt?: string, clientKey?: string): Promise<unknown> =>
     ipcRenderer.invoke('memo:add', content, dueAt, clientKey),
+  updateMemo: (id: string, patch: { content?: string; dueAt?: string | null }): Promise<{ ok: boolean; detail?: string }> =>
+    ipcRenderer.invoke('memo:update', id, patch),
   completeMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:complete', id),
   reopenMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:reopen', id),
   deleteMemo: (id: string): Promise<boolean> => ipcRenderer.invoke('memo:delete', id),

@@ -153,7 +153,10 @@ button.chip.on { background: #2b2118; color: #f6efe4; border-color: #2b2118; }
 .memo-list { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .memo-card { background: #fffaf3; border-radius: 12px; padding: 10px 12px; border: 1px solid #eadfce; }
 .memo-card.overdue { border-color: #e2b2a4; }
-.memo-card p { font-family: 'Iowan Old Style', Palatino, 'Songti SC', serif; font-size: 15px; line-height: 1.45; margin: 8px 0; }
+.memo-card p { font-family: 'Iowan Old Style', Palatino, 'Songti SC', serif; font-size: 15px; line-height: 1.45; margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
+.memo-edit { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.memo-edit textarea, .memo-edit input { width: 100%; font: inherit; color: #2b2118; background: #fff; border: 1px solid #e2d3c0; border-radius: 8px; padding: 6px 8px; }
+.edit-error { color: #9a4030; font-family: inherit; font-size: 12px; max-height: none; }
 .memo-card.done p { color: #8b7660; text-decoration: line-through; }
 .due-pill, .src, .from-phone {
   font-size: 11px; border-radius: 999px; padding: 2px 8px; background: #efe4d4; color: #6d5c4a;

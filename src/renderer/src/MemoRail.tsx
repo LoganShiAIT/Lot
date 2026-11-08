@@ -25,12 +25,25 @@ function dueLabel(iso: string | undefined, kind: DueKind): string {
 
 const SOURCE: Record<string, string> = { chat: '对话', manual: '手记', phone: '手机' }
 
+function toLocalInput(iso?: string): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onCollapse: () => void; onStage: (memo: Memo) => void }) {
   const [text, setText] = useState('')
   const [due, setDue] = useState('')
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('open')
   const [saving, setSaving] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [draftDue, setDraftDue] = useState('')
+  const [editError, setEditError] = useState('')
+  const [editSaving, setEditSaving] = useState(false)
   const clientKey = useRef<string | null>(null)
 
   const counts = useMemo(() => {
@@ -60,6 +73,47 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
         return Date.parse(a.due_at || a.created_at) - Date.parse(b.due_at || b.created_at)
       })
   }, [memos, filter, query])
+
+  const beginEdit = (memo: Memo): void => {
+    setEditingId(memo.id)
+    setDraft(memo.content)
+    setDraftDue(toLocalInput(memo.due_at))
+    setEditError('')
+  }
+
+  const cancelEdit = (): void => {
+    setEditingId(null)
+    setDraft('')
+    setDraftDue('')
+    setEditError('')
+  }
+
+  const saveEdit = (): void => {
+    if (!editingId || editSaving) return
+    const content = draft.trim()
+    if (!content) {
+      setEditError('备忘内容不能为空')
+      return
+    }
+    setEditSaving(true)
+    void window.lot.updateMemo(editingId, {
+      content,
+      dueAt: draftDue ? new Date(draftDue).toISOString() : null
+    }).then(
+      (result) => {
+        setEditSaving(false)
+        if (!result.ok) {
+          setEditError(result.detail ?? '没有保存')
+          return
+        }
+        cancelEdit()
+      },
+      () => {
+        setEditSaving(false)
+        setEditError('没有保存，刚才写的还在')
+      }
+    )
+  }
 
   const add = (): void => {
     const content = text.trim()
@@ -137,7 +191,43 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
                 <span className={`due-pill ${kind}`}>{dueLabel(m.due_at, kind)}</span>
                 <span className="src">{SOURCE[m.source ?? 'manual'] ?? '手记'}</span>
               </div>
-              <p>{m.content}</p>
+              {editingId === m.id ? (
+                <form
+                  className="memo-edit"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    saveEdit()
+                  }}
+                >
+                  <textarea
+                    value={draft}
+                    rows={4}
+                    aria-label="编辑备忘"
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault()
+                        cancelEdit()
+                      }
+                      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                        e.preventDefault()
+                        saveEdit()
+                      }
+                    }}
+                  />
+                  <label>
+                    到期
+                    <input type="datetime-local" value={draftDue} onChange={(e) => setDraftDue(e.target.value)} />
+                  </label>
+                  {editError && <p className="edit-error">{editError}</p>}
+                  <div className="memo-card-actions">
+                    <button className="primary slim" type="submit" disabled={editSaving || !draft.trim()}>{editSaving ? '保存中…' : '保存'}</button>
+                    <button className="ghost slim" type="button" onClick={cancelEdit} disabled={editSaving}>取消</button>
+                  </div>
+                </form>
+              ) : (
+                <p>{m.content}</p>
+              )}
               {(m.links?.tasks.length || m.links?.messages.length) ? (
                 <div className="memo-links">
                   {m.links?.messages.map((message) => <span key={message.id}>对话：{message.excerpt}</span>)}
@@ -145,6 +235,7 @@ export function MemoRail({ memos, onCollapse, onStage }: { memos: Memo[]; onColl
                 </div>
               ) : null}
               <div className="memo-card-actions">
+                {m.status === 'active' && editingId !== m.id && <button className="ghost slim" onClick={() => beginEdit(m)}>编辑</button>}
                 {m.status === 'active' && <button className="ghost slim" onClick={() => onStage(m)}>放到对话</button>}
                 {m.status === 'active' ? (
                   <button className="primary slim" onClick={() => void window.lot.completeMemo(m.id)}>完成</button>

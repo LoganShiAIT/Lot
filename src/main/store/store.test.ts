@@ -106,6 +106,24 @@ test('同一个 clientKey 不会重复创建备忘，关联只来自真实消息
   assert.deepEqual(store.linksForMemo('missing'), { messages: [], tasks: [] })
 })
 
+test('编辑备忘只改正文和日期，失败时原来的记录还在', () => {
+  const store = tempStore()
+  const memo = store.addMemo('买菜', { source: 'manual', due_at: '2026-11-08T01:00:00.000Z', clientKey: 'edit-key' })
+  store.addMessage('default', 'user', '和买菜有关', { memo_id: memo.id })
+  const saved = store.updateMemo(memo.id, { content: '买菜和水果', due_at: '2026-11-09T01:30:00.000Z' })
+  assert.equal(saved?.content, '买菜和水果')
+  assert.equal(saved?.status, 'active')
+  assert.equal(saved?.client_key, 'edit-key')
+  assert.equal(saved?.source, 'manual')
+  assert.equal(store.linksForMemo(memo.id).messages.length, 1)
+  assert.throws(() => store.updateMemo(memo.id, { content: '   ' }), /不能为空/)
+  assert.throws(() => store.updateMemo(memo.id, { content: 'x'.repeat(4001) }), /4000/)
+  assert.throws(() => store.updateMemo(memo.id, { due_at: '明天' }), /无法识别/)
+  assert.equal(store.getMemo(memo.id)?.content, '买菜和水果')
+  assert.equal(store.updateMemo(memo.id, { due_at: null })?.due_at, undefined)
+  assert.equal(store.updateMemo('missing', { content: '不存在' }), null)
+})
+
 test('备忘完成可以撤销，设备摘要不含令牌哈希', () => {
   const store = tempStore()
   const memo = store.addMemo('买牛奶', { source: 'manual' })

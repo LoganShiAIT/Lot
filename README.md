@@ -4,7 +4,11 @@
 
 **当前状态：Windows 端首版功能仍在（2026-10-27，W-01~W-09 + W-11）。2026-11-07 在同一套 Electron 代码上加了 Mac 窗口/菜单适配（未在 macOS 上复验）、常驻备忘栏，以及默认关闭的手机控制。手机控制启用后只监听 TLS。证书指纹用来核对是哪一张证书；手机要连的局域网地址还必须写在证书里，有效期也要盖住现在。没有“信任所有证书”。打开局域网并生成配对码后，电脑可以显示本机二维码和可复制链接，里面只有地址、端口、指纹和一次性配对码。iPhone 工程在 `ios/LotMobile`，本仓库的 Linux 环境没有编译它，系统相机扫码也没有在真机上试过。Mac 端整体验收（W-10）仍待在真机上执行。**
 
-桌面开发：`npm install`，`npm test`，`npm run typecheck`，`npm run dev`。手机协议测试包含在 `npm test` 里，不会连接真实模型。iOS 的液态玻璃路径要使用 Xcode 26 和 iOS 26 SDK 构建，步骤见 [ios/README.md](ios/README.md)。这里没有编译过该工程。
+桌面开发在 Mac 和 Windows 上相同：`npm install`，`npm test`，`npm run typecheck`，`npm run dev`。`npm run build` 只编译到 `out/`，不打包。手机协议测试包含在 `npm test` 里，不会连接真实模型。
+
+未签名的 Mac 包：`npm run pack:mac` 打 Apple Silicon 的 `.app` 并放在 `dist/mac/`，`npm run pack:mac:x64` 是 Intel 选项。这是 zip/目录，不是 DMG，没有签名，也没有公证。在 Linux 上打出这个目录不能当成已经在 Mac 上启动成功。仓库里没有应用图标，包会用 Electron 自带图标。不要把 `dist/` 提交进 Git。Windows 仍用原来的 `npm run dev` 和 `npm run build`。
+
+iOS 的液态玻璃路径要使用 Xcode 26 和 iOS 26 SDK 构建，步骤见 [ios/README.md](ios/README.md)。工程文件里的 `LastUpgradeCheck` 仍是 1500，这只说明工程文件没有被 Xcode 26 升级过，不代表可以用更早的 Xcode 编译玻璃 API。这里没有编译过该工程。
 
 先阅读 [项目目标与首版方案](HandoffDocs/tasks/personal-agent-desktop-v1/brief.md)。
 

@@ -8,7 +8,7 @@
 
 ## 在 Mac 上构建
 
-1. 安装 Xcode 26，用它打开 `ios/LotMobile/LotMobile.xcodeproj`。Xcode 16 及更早版本编不过 `LotGlass.swift`。
+1. 安装 Xcode 26，用它打开 `ios/LotMobile/LotMobile.xcodeproj`。Xcode 16 及更早版本编不过 `LotGlass.swift`。工程文件的 `LastUpgradeCheck` 仍是 1500，共享 scheme 也是。这不是已经用 Xcode 26 升级过的标记。部署目标是 iOS 17，`SDKROOT` 是 `iphoneos`。
 2. 电脑端 Lot 里打开「手机」，启用控制，再打开「允许局域网」。如果屏幕说当前局域网地址不在证书里，先点「更换证书并解除手机」，新证书会写上这个地址。然后生成配对码。可以手动填写地址、端口、指纹和配对码，也可以用系统相机扫描二维码，或把链接粘贴进 App。扫到或粘贴后先看预览，再点「确认配对」才会发出配对码。指纹要和屏幕一致。App 不会学习服务器发来的证书，也不会提供信任所有证书。不要填 `127.0.0.1`。更换证书后，旧手机全部解除。
 3. 先看本机有哪些模拟器，再构建。模拟器名字以你安装的 runtime 为准：
 

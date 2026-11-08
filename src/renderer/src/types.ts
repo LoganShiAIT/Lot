@@ -76,6 +76,7 @@ export interface LotApi {
   stopTask: (taskId: string) => Promise<{ ok: boolean; detail?: string }>
   listMemos: () => Promise<Memo[]>
   addMemo: (content: string, dueAt?: string, clientKey?: string) => Promise<unknown>
+  updateMemo: (id: string, patch: { content?: string; dueAt?: string | null }) => Promise<{ ok: boolean; detail?: string }>
   completeMemo: (id: string) => Promise<unknown>
   reopenMemo: (id: string) => Promise<unknown>
   deleteMemo: (id: string) => Promise<boolean>

@@ -331,6 +331,33 @@ export class LotStore {
     return this.db.memos.filter((m) => !status || m.status === status)
   }
 
+  updateMemo(id: string, patch: { content?: string; due_at?: string | null }): Memo | null {
+    const m = this.db.memos.find((item) => item.id === id)
+    if (!m) return null
+    let content = m.content
+    if (patch.content !== undefined) {
+      content = patch.content.trim()
+      if (!content) throw new Error('备忘内容不能为空')
+      if (content.length > 4000) throw new Error('备忘最长 4000 字')
+    }
+    let due = m.due_at
+    if (patch.due_at !== undefined) {
+      if (patch.due_at === null || patch.due_at === '') {
+        due = undefined
+      } else {
+        const time = Date.parse(patch.due_at)
+        if (Number.isNaN(time)) throw new Error('到期时间无法识别')
+        due = new Date(time).toISOString()
+      }
+    }
+    m.content = content
+    if (due) m.due_at = due
+    else delete m.due_at
+    m.updated_at = new Date().toISOString()
+    this.flush()
+    return m
+  }
+
   searchMemos(query: string): Memo[] {
     const q = query.trim().toLowerCase()
     if (!q) return []

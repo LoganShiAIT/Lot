@@ -376,6 +376,16 @@ function registerIpc(): void {
     send('memo:update', memoViews())
     return { ...m, links: store.linksForMemo(m.id) }
   })
+  ipcMain.handle('memo:update', (_e, id: string, patch: { content?: string; dueAt?: string | null }) => {
+    try {
+      const m = store.updateMemo(id, { content: patch?.content, due_at: patch?.dueAt })
+      if (!m) return { ok: false, detail: '没有这条备忘' }
+      send('memo:update', memoViews())
+      return { ok: true, memo: { ...m, links: store.linksForMemo(m.id) } }
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : '没有保存' }
+    }
+  })
   ipcMain.handle('memo:complete', (_e, id: string) => {
     const m = store.completeMemo(id)
     send('memo:update', memoViews())
