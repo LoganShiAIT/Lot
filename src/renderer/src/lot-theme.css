@@ -1,0 +1,318 @@
+/* lot-theme.css — 浅色暖灰主题变量与通用基础样式
+ * 来自 ZCode GLM 5.3 的主题稿，审阅后接入桌面。
+ * 仓库适配只加了一处：现有主按钮类名是 .primary，与稿里的 .lot-primary 共用同一组规则。
+ * 没有暗色方案。布局、气泡、任务和手机栏在 styles.css，只引用这里的变量。
+ * 纯标准 CSS，无外部依赖。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* 中性色：暖灰浅底 + 白片（无任何 dark scheme 覆盖） */
+  --lot-canvas: #f3f4f2;            /* 页面底色 */
+  --lot-surface: #fbfbfa;           /* 白片表面 */
+  --lot-raised: #ffffff;            /* 抬升层（输入底、按钮底） */
+  --lot-muted: #ecefef;             /* 弱填充 */
+  --lot-border: #d6dcd9;            /* 常规边框 */
+  --lot-border-strong: #b7c1bc;     /* 强边框 */
+
+  /* 文字：深正文于浅面，对比 ≥ 4.5:1 */
+  --lot-text: #242a2c;              /* 正文：对 canvas/surface 均 > 12:1 */
+  --lot-text-secondary: #505b60;    /* 次要文字：对 surface 约 7:1 */
+  --lot-text-disabled: #9aa5a3;     /* 禁用文字：独立弱化，不用正文色 */
+  --lot-text-inverse: #ffffff;
+
+  /* 主色：蓝，唯一操作强调 */
+  --lot-primary: #1f5faf;           /* 操作面/边框；其上白字约 5.9:1 */
+  --lot-primary-hover: #174a8c;
+  --lot-primary-active: #113a6d;
+  --lot-primary-text: #1f5faf;      /* 文本用途的蓝：对 surface 约 5.9:1，达标 */
+  --lot-primary-text-hover: #174a8c;
+  --lot-primary-soft: #e6eefa;      /* 主色浅背景 */
+  --lot-primary-soft-hover: #d5e4f6;
+  --lot-primary-border: #b8cdea;
+  --lot-on-primary: #ffffff;
+
+  /* 交互状态 */
+  --lot-hover-overlay: rgba(36, 42, 44, 0.05);
+  --lot-selected: #e6eefa;          /* 选中背景 */
+  --lot-selected-border: #1f5faf;
+  --lot-focus-ring: #1f5faf;        /* focus-visible 焦点环 */
+  --lot-focus-ring-soft: rgba(31, 95, 175, 0.25);
+
+  /* 状态色：仅用于状态反馈（对 surface 均 ≥ 4.5:1） */
+  --lot-danger: #b3261e;            /* 对 surface 约 6.6:1 */
+  --lot-danger-soft: #fbeae9;
+  --lot-danger-border: #e5b6b3;
+  --lot-warning: #7a4d00;           /* 对 surface 约 7:1 */
+  --lot-warning-soft: #fdf1dd;
+  --lot-warning-border: #e6cfa4;
+  --lot-success: #176b3f;           /* 对 surface 约 6.4:1 */
+  --lot-success-soft: #e4f3ea;
+  --lot-success-border: #b0d8bf;
+
+  /* 字体与形状 */
+  --lot-font-family: system-ui, -apple-system, "Segoe UI", Roboto,
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --lot-font-size-sm: 12px;
+  --lot-font-size-md: 14px;
+  --lot-font-size-lg: 16px;
+  --lot-line-height: 1.55;
+  --lot-radius-sm: 4px;
+  --lot-radius-md: 8px;
+  --lot-spacing-xs: 4px;
+  --lot-spacing-sm: 8px;
+  --lot-spacing-md: 12px;
+  --lot-spacing-lg: 20px;
+}
+
+/* ============ 表单控件基础样式 ============ */
+
+.lot-theme button,
+.lot-theme input,
+.lot-theme textarea,
+.lot-theme select {
+  font: inherit;
+  color: inherit;
+}
+
+.lot-theme input,
+.lot-theme textarea,
+.lot-theme select {
+  width: 100%;
+  padding: 7px var(--lot-spacing-md);
+  font-size: var(--lot-font-size-md);
+  line-height: var(--lot-line-height);
+  color: var(--lot-text);
+  background: var(--lot-raised);
+  border: 1px solid var(--lot-border);
+  border-radius: var(--lot-radius-sm);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.lot-theme textarea {
+  resize: vertical;
+  min-height: 72px;
+}
+
+.lot-theme select {
+  appearance: none;
+  padding-right: var(--lot-spacing-lg);
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23505b60' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right var(--lot-spacing-md) center;
+}
+
+/* 交互态：hover / focus / placeholder / disabled */
+.lot-theme input:hover:not(:disabled):not(:focus),
+.lot-theme textarea:hover:not(:disabled):not(:focus),
+.lot-theme select:hover:not(:disabled):not(:focus) {
+  border-color: var(--lot-border-strong);
+}
+
+.lot-theme input:focus-visible,
+.lot-theme textarea:focus-visible,
+.lot-theme select:focus-visible {
+  outline: none;
+  border-color: var(--lot-primary);
+  box-shadow: 0 0 0 3px var(--lot-focus-ring-soft);
+}
+
+.lot-theme input::placeholder,
+.lot-theme textarea::placeholder {
+  color: var(--lot-text-secondary);
+  opacity: 1;
+}
+
+.lot-theme input:disabled,
+.lot-theme textarea:disabled,
+.lot-theme select:disabled {
+  color: var(--lot-text-disabled); /* 不使用正文色 */
+  background: var(--lot-muted);
+  border-color: var(--lot-border);
+  cursor: not-allowed;
+}
+
+/* ============ 按钮基础样式 ============ */
+
+.lot-theme button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--lot-spacing-xs);
+  padding: 6px 14px;
+  font-size: var(--lot-font-size-md);
+  line-height: 1.45;
+  color: var(--lot-text);
+  background: var(--lot-raised);
+  border: 1px solid var(--lot-border);
+  border-radius: var(--lot-radius-sm);
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.lot-theme button:hover:not(:disabled) {
+  background-color: var(--lot-muted);
+  border-color: var(--lot-border-strong);
+}
+
+.lot-theme button:active:not(:disabled) {
+  background-color: var(--lot-border);
+}
+
+.lot-theme button:focus-visible {
+  outline: 2px solid var(--lot-focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--lot-focus-ring-soft);
+}
+
+.lot-theme button:disabled {
+  color: var(--lot-text-disabled); /* 不使用正文色 */
+  background: var(--lot-muted);
+  border-color: var(--lot-border);
+  cursor: not-allowed;
+}
+
+/* 主操作按钮（蓝，唯一操作强调；白字约 5.9:1 达标）
+   .primary 是现有界面的类名，和稿里的 .lot-primary 同一套。 */
+.lot-theme button.lot-primary,
+.lot-theme button.primary {
+  color: var(--lot-on-primary);
+  background: var(--lot-primary);
+  border-color: var(--lot-primary);
+}
+
+.lot-theme button.lot-primary:hover:not(:disabled),
+.lot-theme button.primary:hover:not(:disabled) {
+  background: var(--lot-primary-hover);
+  border-color: var(--lot-primary-hover);
+}
+
+.lot-theme button.lot-primary:active:not(:disabled),
+.lot-theme button.primary:active:not(:disabled) {
+  background: var(--lot-primary-active);
+  border-color: var(--lot-primary-active);
+}
+
+.lot-theme button.lot-primary:disabled,
+.lot-theme button.primary:disabled {
+  color: var(--lot-text-disabled);
+  background: var(--lot-muted);
+  border-color: var(--lot-border);
+}
+
+/* ============ 语义类 ============ */
+
+/* .ghost：幽灵按钮 — 透明底，悬停浮出浅色 */
+.lot-theme .ghost,
+.ghost {
+  color: var(--lot-text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--lot-radius-sm);
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.lot-theme .ghost:hover:not(:disabled),
+.ghost:hover:not(:disabled) {
+  background-color: var(--lot-hover-overlay);
+  border-color: var(--lot-border);
+}
+
+.lot-theme .ghost:active:not(:disabled),
+.ghost:active:not(:disabled) {
+  background-color: var(--lot-muted);
+}
+
+.lot-theme .ghost:focus-visible,
+.ghost:focus-visible {
+  outline: 2px solid var(--lot-focus-ring);
+  outline-offset: 2px;
+}
+
+.lot-theme .ghost:disabled,
+.ghost:disabled {
+  color: var(--lot-text-disabled);
+  background: transparent;
+  cursor: not-allowed;
+}
+
+/* .texty：纯文字按钮/链接 — 文本蓝 #1f5faf，对比达标 */
+.lot-theme .texty,
+.texty {
+  display: inline;
+  padding: 0;
+  color: var(--lot-primary-text);
+  background: none;
+  border: none;
+  border-radius: var(--lot-radius-sm);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+
+.lot-theme .texty:hover:not(:disabled),
+.texty:hover:not(:disabled) {
+  color: var(--lot-primary-text-hover);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.lot-theme .texty:active:not(:disabled),
+.texty:active:not(:disabled) {
+  color: var(--lot-primary-active);
+}
+
+.lot-theme .texty:focus-visible,
+.texty:focus-visible {
+  outline: 2px solid var(--lot-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--lot-radius-sm);
+}
+
+.lot-theme .texty:disabled,
+.texty:disabled {
+  color: var(--lot-text-disabled); /* 不使用正文色 */
+  text-decoration: none;
+  cursor: not-allowed;
+}
+
+/* .rail-kicker：侧栏小节引导标签 — 小号、次级色、大写间距 */
+.lot-theme .rail-kicker,
+.rail-kicker {
+  display: block;
+  margin-bottom: var(--lot-spacing-xs);
+  padding: 0 var(--lot-spacing-xs);
+  font-size: var(--lot-font-size-sm);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lot-text-secondary);
+}
+
+/* .memo-empty：空状态提示 — 居中、次级文字、浅底 */
+.lot-theme .memo-empty,
+.memo-empty {
+  padding: var(--lot-spacing-lg);
+  text-align: center;
+  font-size: var(--lot-font-size-md);
+  color: var(--lot-text-secondary);
+  background: var(--lot-muted);
+  border: 1px dashed var(--lot-border-strong);
+  border-radius: var(--lot-radius-md);
+}
+
+/* 减弱动态偏好 */
+@media (prefers-reduced-motion: reduce) {
+  .lot-theme *,
+  .lot-theme *::before,
+  .lot-theme *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
