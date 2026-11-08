@@ -32,7 +32,7 @@ final class PairLinkTests: XCTestCase {
         XCTAssertFalse(isOk(parsePairLink(String(repeating: "x", count: 600))))
     }
 
-    private func isOk(_ result: Result<PairPayload, String>) -> Bool {
+    private func isOk(_ result: Checked<PairPayload>) -> Bool {
         if case .success = result { return true }
         return false
     }

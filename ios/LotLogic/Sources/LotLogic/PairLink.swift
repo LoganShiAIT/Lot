@@ -17,7 +17,7 @@ public struct PairPayload: Equatable {
 private let pairFields = ["v", "host", "port", "fp", "code"]
 
 /// 只拆字段。不会打开网址，也不会发起配对。
-public func parsePairLink(_ raw: String) -> Result<PairPayload, String> {
+public func parsePairLink(_ raw: String) -> Checked<PairPayload> {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if text.isEmpty || text.count > 512 {
         return .failure("链接无法识别。请用电脑上刚生成的配对链接。")
