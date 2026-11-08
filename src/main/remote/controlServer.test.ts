@@ -519,18 +519,50 @@ test('手机改正备忘必须带上原来的更新时间，超长和冲突都�
     const paired = await call(server, '/v1/pair', { method: 'POST', body: { code: server.issuePairCode().code, deviceName: '编辑' } })
     const token = String(paired.json?.token)
     const created = await call(server, '/v1/memos', { method: 'POST', token, body: { content: '原文' } })
-    const memo = created.json?.memo as { id: string; updatedAt: string }
-    const tooLong = await call(server, `/v1/memos/${memo.id}`, { method: 'POST', token, body: { content: 'x'.repeat(4001), baseUpdatedAt: memo.updatedAt } })
+    const memo = created.json?.memo as { id: string; revision: number }
+    const tooLong = await call(server, `/v1/memos/${memo.id}`, { method: 'POST', token, body: { content: 'x'.repeat(4001), baseRevision: memo.revision } })
     assert.equal(tooLong.status, 400)
     assert.equal(store.getMemo(memo.id)?.content, '原文')
-    const clash = await call(server, `/v1/memos/${memo.id}`, { method: 'POST', token, body: { content: '别人的', baseUpdatedAt: '2000-01-01T00:00:00.000Z' } })
+    const clash = await call(server, `/v1/memos/${memo.id}`, { method: 'POST', token, body: { content: '别人的', baseRevision: memo.revision - 1 } })
     assert.equal(clash.status, 409)
     assert.equal(store.getMemo(memo.id)?.content, '原文')
     assert.equal(store.getMemo(memo.id)?.source, 'phone')
-    const saved = await call(server, `/v1/memos/${memo.id}`, { method: 'POST', token, body: { content: '改好了', baseUpdatedAt: memo.updatedAt } })
+    const saved = await call(server, `/v1/memos/${memo.id}`, { method: 'POST', token, body: { content: '改好了', baseRevision: memo.revision } })
     assert.equal(saved.status, 200)
     assert.equal(store.getMemo(memo.id)?.content, '改好了')
     assert.equal(store.getMemo(memo.id)?.status, 'active')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('已配对设备不受匿名次数限制，写失败的配对不消耗配对码也不留下设备', async () => {
+  const { store, server, dir } = boot()
+  await server.start()
+  try {
+    const code = server.issuePairCode().code
+    const { mkdirSync, rmSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    mkdirSync(join(dir, 'lot-data.json.tmp'))
+    const failed = await call(server, '/v1/pair', { method: 'POST', body: { code, deviceName: '写失败' } })
+    assert.equal(failed.status, 503)
+    assert.equal(failed.text.includes(dir), false)
+    assert.equal(failed.text.includes('lot-data'), false)
+    assert.equal(store.listDeviceSummaries().length, 0)
+    rmSync(join(dir, 'lot-data.json.tmp'), { recursive: true })
+    const paired = await call(server, '/v1/pair', { method: 'POST', body: { code, deviceName: '写成功' } })
+    assert.equal(paired.status, 200)
+    const token = String(paired.json?.token)
+    for (let i = 0; i < 31; i++) {
+      const status = await call(server, '/v1/status', { token })
+      assert.equal(status.status, 200)
+    }
+    let anonymous = 0
+    for (let i = 0; i < 31; i++) {
+      const status = await call(server, '/v1/status')
+      anonymous = status.status
+    }
+    assert.equal(anonymous, 429)
   } finally {
     await server.stop()
   }

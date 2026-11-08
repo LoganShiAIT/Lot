@@ -20,6 +20,7 @@ export default function App() {
   const [dataWarning, setDataWarning] = useState('')
   const [memoFocus, setMemoFocus] = useState(0)
   const sendingRef = useRef(false)
+  const chatKey = useRef<{ key: string; text: string } | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -59,8 +60,12 @@ export default function App() {
     })
     const offTask = window.lot.onTaskUpdate((t) => setTasks((prev) => ({ ...prev, [t.id]: t })))
     const offMemo = window.lot.onMemoUpdate((list) => setMemos(list))
+    const offUser = window.lot.onUser((message) => {
+      setMessages((prev) => (prev.some((item) => item.id === message.id) ? prev : [...prev, { ...message, kind: 'text', done: true }]))
+    })
     const offDone = window.lot.onDone(() => {
       sendingRef.current = false
+      chatKey.current = null
       setStreaming(false)
       setToolLine('')
       setInput('')
@@ -81,6 +86,7 @@ export default function App() {
       }
     })
     return () => {
+      offUser()
       offDelta()
       offTool()
       offTask()
@@ -100,12 +106,8 @@ export default function App() {
     if (!text || streaming || sendingRef.current) return
     sendingRef.current = true
     setStreaming(true)
-    setMessages((prev) => [
-      ...prev,
-      { role: 'user', content: text, kind: 'text', source: 'desktop', memo_id: pendingMemoId ?? undefined },
-      { role: 'assistant', content: '', kind: 'text', done: false }
-    ])
-    window.lot.sendChat(text, pendingMemoId ?? undefined)
+    if (chatKey.current?.text !== text) chatKey.current = { key: crypto.randomUUID(), text }
+    window.lot.sendChat(text, pendingMemoId ?? undefined, chatKey.current.key)
   }
 
   const stageMemo = (memo: Memo): void => {

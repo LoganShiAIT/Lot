@@ -46,6 +46,8 @@ final class Session: ObservableObject {
     @Published var pendingMemoId: String?
     @Published var phoneTab = 0
     @Published var sendingChat = false
+    private var chatClientKey: String?
+    private var chatClientText = ""
 
     private let defaults = UserDefaults.standard
     private var token: String?
@@ -296,7 +298,7 @@ final class Session: ObservableObject {
         case conflict(String)
     }
 
-    func updateMemo(id: String, content: String, dueAt: String?, baseUpdatedAt: String) async -> MemoSave {
+    func updateMemo(id: String, content: String, dueAt: String?, baseRevision: Int) async -> MemoSave {
         let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return .failed("备忘内容不能为空") }
         if text.count > 4000 { return .failed("备忘最长 4000 字") }
@@ -308,7 +310,7 @@ final class Session: ObservableObject {
             return .saved
         }
         guard let client = makeClient(includeToken: true) else { return .failed(banner ?? "还没有连接电脑") }
-        var body: [String: Any] = ["content": text, "baseUpdatedAt": baseUpdatedAt]
+        var body: [String: Any] = ["content": text, "baseRevision": baseRevision]
         if let dueAt, !dueAt.isEmpty { body["dueAt"] = dueAt } else { body["dueAt"] = NSNull() }
         do {
             let box: MemoBox = try await client.post("/v1/memos/\(id)", body: body)
@@ -385,8 +387,15 @@ final class Session: ObservableObject {
         let memoId = pendingMemoId
         do {
             var body: [String: Any] = ["text": trimmed]
+            if chatClientKey == nil || chatClientText != trimmed {
+                chatClientKey = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+                chatClientText = trimmed
+            }
+            if let chatClientKey { body["clientKey"] = String(chatClientKey.prefix(40)) }
             if let memoId { body["memoId"] = memoId }
             let _: ChatBox = try await client.post("/v1/chat", body: body)
+            chatClientKey = nil
+            chatClientText = ""
             pendingMemoId = nil
             defaults.removeObject(forKey: "lot.pendingMemoId")
             markReached()
@@ -427,15 +436,13 @@ final class Session: ObservableObject {
 
     private func noteFailure(_ error: Error, previous: Reach) {
         if case LotClientError.http(let status, let message) = error {
-            if status == 401 {
+            if httpFailureRevokesPairing(statusCode: status) {
                 reconnectSuppressed = true
                 disconnect()
                 banner = message.isEmpty ? "电脑已拒绝这台手机，请重新配对。" : message
                 return
             }
-            // 电脑有响应。这不是断线，也不表示手机获得了新的执行权限。
-            hasSyncedOnce = true
-            reach = .synced
+            reach = reachAfterHttpFailure(statusCode: status)
             banner = message
             return
         }

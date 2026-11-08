@@ -36,6 +36,7 @@ function localIsoNow(): string {
 }
 
 export type AgentEvent =
+  | { type: 'user'; message: { id: number; role: 'user'; content: string; source?: 'desktop' | 'phone'; memo_id?: string } }
   | { type: 'delta'; text: string }
   | { type: 'tool_start'; name: string; args: string }
   | { type: 'tool_result'; name: string; ok: boolean; output: string }
@@ -55,10 +56,15 @@ export class Agent {
     userText: string,
     emit: (e: AgentEvent) => void,
     delegate: (instruction: string, cwd: string) => Task,
-    opts?: { allowDelegate?: boolean; source?: 'desktop' | 'phone'; memoId?: string }
+    opts?: { allowDelegate?: boolean; source?: 'desktop' | 'phone'; memoId?: string; clientKey?: string }
   ): Promise<void> {
     const memoId = opts?.memoId && this.store.getMemo(opts.memoId) ? opts.memoId : undefined
-    this.store.addMessage('default', 'user', userText, { source: opts?.source ?? 'desktop', memo_id: memoId })
+    const userMessage = this.store.addMessage('default', 'user', userText, {
+      source: opts?.source ?? 'desktop',
+      memo_id: memoId,
+      client_key: opts?.clientKey
+    })
+    emit({ type: 'user', message: { id: userMessage.id, role: 'user', content: userMessage.content, source: userMessage.source, memo_id: userMessage.memo_id } })
 
     const cfg = this.getModelConfig()
     if (!isConfigured(cfg)) {

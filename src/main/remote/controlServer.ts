@@ -25,7 +25,8 @@ export interface ControlDeps {
   allowPhoneDelegate: boolean
   version?: string
   platform?: NodeJS.Platform
-  onChat?: (text: string, memoId?: string) => Promise<void>
+  onChat?: (text: string, memoId?: string, clientKey?: string) => Promise<void>
+  onMemo?: () => void
   onStopTask?: (taskId: string) => Promise<void>
   now?: () => number
 }
@@ -43,7 +44,8 @@ function memoDto(m: Memo) {
     status: m.status,
     source: m.source,
     createdAt: m.created_at,
-    updatedAt: m.updated_at
+    updatedAt: m.updated_at,
+    revision: typeof m.revision === 'number' ? m.revision : 0
   }
 }
 
@@ -188,12 +190,14 @@ export class ControlServer {
 
       if (!path.startsWith('/v1/')) return json(res, 404, { error: 'not_found', message: '没有这个接口' })
 
-      if (!this.allow(`anon:${ip}`, ANON_LIMIT)) return json(res, 429, { error: 'rate_limited', message: '请求过多' })
-
       const token = bearer(req)
-      if (!token) return json(res, 401, { error: 'unauthorized', message: '需要已配对设备的令牌' })
+      if (!token) {
+        if (!this.allow(`anon:${ip}`, ANON_LIMIT)) return json(res, 429, { error: 'rate_limited', message: '请求过多' })
+        return json(res, 401, { error: 'unauthorized', message: '需要已配对设备的令牌' })
+      }
       const device = this.deps.store.findDeviceByHash(hashToken(token))
       if (!device || !hashesEqual(device.tokenHash, hashToken(token))) {
+        if (!this.allow(`anon:${ip}`, ANON_LIMIT)) return json(res, 429, { error: 'rate_limited', message: '请求过多' })
         return json(res, 401, { error: 'unauthorized', message: '令牌无效或已被解除' })
       }
       if (!this.allow(`dev:${device.id}`, AUTH_LIMIT)) return json(res, 429, { error: 'rate_limited', message: '请求过多' })
@@ -206,6 +210,7 @@ export class ControlServer {
       if (path === '/v1/memos' && method === 'POST') {
         const created = this.createMemo(await readJson(req))
         if ('error' in created) return json(res, 400, created)
+        this.deps.onMemo?.()
         return json(res, 200, { memo: created.memo })
       }
 
@@ -214,6 +219,7 @@ export class ControlServer {
         const edited = this.editMemo(memoEdit[1], await readJson(req))
         if ('error' in edited && edited.error === 'conflict') return json(res, 409, edited)
         if ('error' in edited) return json(res, edited.error === 'not_found' ? 404 : 400, edited)
+        this.deps.onMemo?.()
         return json(res, 200, { memo: edited.memo })
       }
 
@@ -221,6 +227,7 @@ export class ControlServer {
       if (memoAction && method === 'POST') {
         const memo = memoAction[2] === 'complete' ? this.deps.store.completeMemo(memoAction[1]) : this.deps.store.reopenMemo(memoAction[1])
         if (!memo) return json(res, 404, { error: 'not_found', message: '没有这条备忘' })
+        this.deps.onMemo?.()
         return json(res, 200, { memo: this.presentMemo(memo) })
       }
 
@@ -251,7 +258,11 @@ export class ControlServer {
         }
         const requestedMemo = typeof body.memoId === 'string' ? body.memoId : ''
         const memoId = requestedMemo && this.deps.store.getMemo(requestedMemo) ? requestedMemo : undefined
-        await this.deps.onChat(text.slice(0, 8000), memoId)
+        const clientKey = typeof body.clientKey === 'string' ? body.clientKey.trim() : ''
+        if (clientKey && !/^[A-Za-z0-9_-]{8,80}$/.test(clientKey)) {
+          return json(res, 400, { error: 'bad_request', message: 'clientKey 无法识别' })
+        }
+        await this.deps.onChat(text.slice(0, 8000), memoId, clientKey || undefined)
         return json(res, 202, { accepted: true, memoId: memoId ?? null })
       }
 
@@ -279,14 +290,17 @@ export class ControlServer {
     const expected = pending ? hashToken(pending.code) : ''
     const ok = !!pending && pending.expiresAt > this.now() && code.length > 0 && hashesEqual(expected, fresh)
     if (!ok) return json(res, 401, { error: 'pair_rejected', message: '配对码无效或已过期' })
+    const held = this.pair
     this.pair = null
-    let device
     try {
       const token = newDeviceToken()
-      device = this.deps.store.addDevice(name, hashToken(token))
+      const device = this.deps.store.addDevice(name, hashToken(token))
       return json(res, 200, { token, deviceId: device.id, tokenType: 'Bearer' })
     } catch (err) {
-      return json(res, 409, { error: 'device_limit', message: err instanceof Error ? err.message : '无法配对' })
+      this.pair = held
+      const limit = err instanceof Error && err.message.includes('上限')
+      if (limit) return json(res, 409, { error: 'device_limit', message: '已配对设备已达上限' })
+      return json(res, 503, { error: 'unavailable', message: '配对没有写到电脑，请再试一次。' })
     }
   }
 
@@ -335,8 +349,8 @@ export class ControlServer {
   private editMemo(id: string, body: Record<string, unknown>) {
     const current = this.deps.store.getMemo(id)
     if (!current) return { error: 'not_found', message: '没有这条备忘' }
-    const base = typeof body.baseUpdatedAt === 'string' ? body.baseUpdatedAt : ''
-    if (!base) return { error: 'bad_request', message: '需要带上打开时的更新时间' }
+    const base = typeof body.baseRevision === 'number' && Number.isInteger(body.baseRevision) ? body.baseRevision : null
+    if (base === null) return { error: 'bad_request', message: '需要带上打开时的版本' }
     const content = typeof body.content === 'string' ? body.content.trim() : ''
     if (!content) return { error: 'bad_request', message: '备忘内容不能为空' }
     if (content.length > 4000) return { error: 'bad_request', message: '备忘最长 4000 字' }

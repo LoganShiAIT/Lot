@@ -228,7 +228,8 @@ async function applyRemote() {
     allowPhoneChat: remote.allowPhoneChat,
     allowPhoneDelegate: remote.allowPhoneDelegate,
     version: app.getVersion(),
-    onChat: (text, memoId) => runChat(text, { allowDelegate: remote.allowPhoneDelegate, source: 'phone', memoId }),
+    onChat: (text, memoId, clientKey) => runChat(text, { allowDelegate: remote.allowPhoneDelegate, source: 'phone', memoId, clientKey }),
+    onMemo: () => send('memo:update', memoViews()),
     onStopTask: async (id) => {
       const task = store.getTask(id)
       if (!task) throw new Error('任务不存在')
@@ -256,13 +257,14 @@ function memoViews() {
   return store.listMemos().map((memo) => ({ ...memo, links: store.linksForMemo(memo.id) }))
 }
 
-function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop' | 'phone'; memoId?: string }): Promise<void> {
+function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop' | 'phone'; memoId?: string; clientKey?: string }): Promise<void> {
   return (async () => {
     try {
       await agent.chat(
         text,
         (ev) => {
-          if (ev.type === 'delta') send('chat:delta', ev.text)
+          if (ev.type === 'user') send('chat:user', ev.message)
+          else if (ev.type === 'delta') send('chat:delta', ev.text)
           else if (ev.type === 'tool_start') send('chat:tool', { phase: 'start', ...ev })
           else if (ev.type === 'tool_result') send('chat:tool', { phase: 'result', ...ev })
           else if (ev.type === 'task_card') send('task:update', ev.task)
@@ -285,9 +287,9 @@ function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop'
       )
       send('chat:done')
       send('memo:update', memoViews())
-    } catch (err) {
-      send('chat:error', String(err))
-      throw err
+    } catch {
+      send('chat:error', '模型没有回复。这句话已经留在对话里，再发送同一句不会另写一条。')
+      throw new Error('chat failed')
     }
   })()
 }
@@ -378,9 +380,9 @@ function registerIpc(): void {
     send('memo:update', memoViews())
     return { ...m, links: store.linksForMemo(m.id) }
   })
-  ipcMain.handle('memo:update', (_e, id: string, patch: { content?: string; dueAt?: string | null; baseUpdatedAt?: string }) => {
+  ipcMain.handle('memo:update', (_e, id: string, patch: { content?: string; dueAt?: string | null; baseRevision?: number }) => {
     try {
-      const m = store.updateMemo(id, { content: patch?.content, due_at: patch?.dueAt }, patch?.baseUpdatedAt)
+      const m = store.updateMemo(id, { content: patch?.content, due_at: patch?.dueAt }, patch?.baseRevision)
       if (!m) return { ok: false, detail: '没有这条备忘' }
       send('memo:update', memoViews())
       return { ok: true, memo: { ...m, links: store.linksForMemo(m.id) } }
@@ -405,8 +407,8 @@ function registerIpc(): void {
     return ok
   })
 
-  ipcMain.on('chat:send', (_e, text: string, memoId?: string) => {
-    void runChat(text, { allowDelegate: true, source: 'desktop', memoId }).catch(() => undefined)
+  ipcMain.on('chat:send', (_e, text: string, memoId?: string, clientKey?: string) => {
+    void runChat(text, { allowDelegate: true, source: 'desktop', memoId, clientKey }).catch(() => undefined)
   })
 }
 

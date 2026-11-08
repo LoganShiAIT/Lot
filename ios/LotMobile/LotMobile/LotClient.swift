@@ -37,6 +37,7 @@ struct MemoDTO: Codable, Identifiable {
     var source: String
     var createdAt: String
     var updatedAt: String
+    var revision: Int?
     var links: MemoLinks?
 }
 

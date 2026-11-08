@@ -16,6 +16,7 @@ export interface Message {
   tool_name?: string
   source?: 'desktop' | 'phone'
   memo_id?: string
+  client_key?: string
   created_at: string
 }
 
@@ -60,6 +61,8 @@ export interface Memo {
   reminded: boolean
   source: 'chat' | 'manual' | 'phone'
   client_key?: string
+  /** 从 1 起单调增加。同一毫秒里的两次修改也不会共用一个版本。旧文件没有这个字段时按 0。 */
+  revision: number
   created_at: string
   updated_at: string
 }
@@ -156,10 +159,16 @@ export class MemoConflict extends Error {
 
 export class LotStore {
   private db: DbShape
+  private lastGood: DbShape
   private persistBlocked: string | null = null
-  constructor(private dir: string) {
+  constructor(private dir: string, private clock: () => Date = () => new Date()) {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
     this.db = this.load()
+    this.lastGood = JSON.parse(JSON.stringify(this.db)) as DbShape
+  }
+
+  private stamp(): string {
+    return this.clock().toISOString()
   }
 
   /** 原文件读不了时的说明。为空表示可以正常写入。 */
@@ -202,7 +211,10 @@ export class LotStore {
       messages: record.messages === undefined ? fresh.messages : objectRecords(record.messages),
       tasks: record.tasks === undefined ? fresh.tasks : objectRecords(record.tasks),
       task_events: record.task_events === undefined ? fresh.task_events : objectRecords(record.task_events),
-      memos: record.memos === undefined ? fresh.memos : objectRecords(record.memos),
+      memos: record.memos === undefined ? fresh.memos : objectRecords<Memo>(record.memos).map((memo) => ({
+        ...memo,
+        revision: typeof memo.revision === 'number' && Number.isInteger(memo.revision) && memo.revision >= 0 ? memo.revision : 0
+      })),
       devices: record.devices === undefined ? fresh.devices : objectRecords(record.devices),
       settings: normalizeSettings(record.settings ?? fresh.settings),
       seq: {
@@ -229,8 +241,14 @@ export class LotStore {
   private flush(): void {
     if (this.persistBlocked) throw new Error(this.persistBlocked)
     const tmp = this.file() + '.tmp'
-    writeFileSync(tmp, JSON.stringify(this.db), 'utf-8')
-    renameSync(tmp, this.file())
+    try {
+      writeFileSync(tmp, JSON.stringify(this.db), 'utf-8')
+      renameSync(tmp, this.file())
+      this.lastGood = JSON.parse(JSON.stringify(this.db)) as DbShape
+    } catch {
+      this.db = JSON.parse(JSON.stringify(this.lastGood)) as DbShape
+      throw new Error('数据没有写到磁盘，这次修改已撤销。')
+    }
   }
 
   getSettings(): Settings {
@@ -248,6 +266,11 @@ export class LotStore {
   }
 
   addMessage(conversationId: string, role: Message['role'], content: string, opts: Partial<Message> = {}): Message {
+    const clientKey = opts.client_key?.trim()
+    if (clientKey) {
+      const existing = this.db.messages.find((item) => item.client_key === clientKey && item.role === 'user')
+      if (existing) return existing
+    }
     const m: Message = {
       id: this.db.seq.message++,
       conversation_id: conversationId,
@@ -258,7 +281,8 @@ export class LotStore {
       tool_name: opts.tool_name,
       source: opts.source,
       memo_id: opts.memo_id,
-      created_at: new Date().toISOString()
+      client_key: clientKey || undefined,
+      created_at: this.stamp()
     }
     this.db.messages.push(m)
     this.flush()
@@ -331,7 +355,7 @@ export class LotStore {
       const existing = this.db.memos.find((m) => m.client_key === clientKey)
       if (existing) return existing
     }
-    const now = new Date().toISOString()
+    const now = this.stamp()
     const m: Memo = {
       id: randomUUID().slice(0, 8),
       content,
@@ -340,6 +364,7 @@ export class LotStore {
       reminded: false,
       source: opts.source,
       client_key: clientKey || undefined,
+      revision: 1,
       created_at: now,
       updated_at: now
     }
@@ -352,10 +377,12 @@ export class LotStore {
     return this.db.memos.filter((m) => !status || m.status === status)
   }
 
-  updateMemo(id: string, patch: { content?: string; due_at?: string | null }, expectedUpdatedAt?: string): Memo | null {
+  updateMemo(id: string, patch: { content?: string; due_at?: string | null }, expectedRevision?: number): Memo | null {
     const m = this.db.memos.find((item) => item.id === id)
     if (!m) return null
-    if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== m.updated_at) throw new MemoConflict()
+    const revision = typeof m.revision === 'number' && Number.isInteger(m.revision) && m.revision >= 0 ? m.revision : 0
+    m.revision = revision
+    if (expectedRevision !== undefined && expectedRevision !== revision) throw new MemoConflict()
     let content = m.content
     if (patch.content !== undefined) {
       content = patch.content.trim()
@@ -375,7 +402,8 @@ export class LotStore {
     m.content = content
     if (due) m.due_at = due
     else delete m.due_at
-    m.updated_at = new Date().toISOString()
+    m.revision = revision + 1
+    m.updated_at = this.stamp()
     this.flush()
     return m
   }
@@ -390,7 +418,8 @@ export class LotStore {
     const m = this.db.memos.find((x) => x.id === id)
     if (!m) return null
     m.status = 'done'
-    m.updated_at = new Date().toISOString()
+    m.revision = (typeof m.revision === 'number' ? m.revision : 0) + 1
+    m.updated_at = this.stamp()
     this.flush()
     return m
   }
@@ -401,7 +430,8 @@ export class LotStore {
     if (!m) return null
     m.status = 'active'
     m.reminded = false
-    m.updated_at = new Date().toISOString()
+    m.revision = (typeof m.revision === 'number' ? m.revision : 0) + 1
+    m.updated_at = this.stamp()
     this.flush()
     return m
   }

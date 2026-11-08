@@ -3,7 +3,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 const api = {
   getHistory: (): Promise<unknown[]> => ipcRenderer.invoke('chat:history'),
-  sendChat: (text: string, memoId?: string): void => ipcRenderer.send('chat:send', text, memoId),
+  sendChat: (text: string, memoId?: string, clientKey?: string): void => ipcRenderer.send('chat:send', text, memoId, clientKey),
   onDelta: (cb: (delta: string) => void): (() => void) => {
     const listener = (_e: unknown, delta: string) => cb(delta)
     ipcRenderer.on('chat:delta', listener)
@@ -40,8 +40,13 @@ const api = {
   listMemos: (): Promise<unknown[]> => ipcRenderer.invoke('memo:list'),
   addMemo: (content: string, dueAt?: string, clientKey?: string): Promise<unknown> =>
     ipcRenderer.invoke('memo:add', content, dueAt, clientKey),
-  updateMemo: (id: string, patch: { content?: string; dueAt?: string | null; baseUpdatedAt?: string }): Promise<{ ok: boolean; conflict?: boolean; detail?: string }> =>
+  updateMemo: (id: string, patch: { content?: string; dueAt?: string | null; baseRevision?: number }): Promise<{ ok: boolean; conflict?: boolean; detail?: string }> =>
     ipcRenderer.invoke('memo:update', id, patch),
+  onUser: (cb: (message: { id?: number; role: 'user'; content: string; source?: 'desktop' | 'phone'; memo_id?: string }) => void): (() => void) => {
+    const listener = (_e: unknown, message: { id?: number; role: 'user'; content: string; source?: 'desktop' | 'phone'; memo_id?: string }) => cb(message)
+    ipcRenderer.on('chat:user', listener)
+    return () => ipcRenderer.removeListener('chat:user', listener)
+  },
   completeMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:complete', id),
   reopenMemo: (id: string): Promise<unknown> => ipcRenderer.invoke('memo:reopen', id),
   deleteMemo: (id: string): Promise<boolean> => ipcRenderer.invoke('memo:delete', id),

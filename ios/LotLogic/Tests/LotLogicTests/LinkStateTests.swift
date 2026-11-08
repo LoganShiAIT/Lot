@@ -41,4 +41,14 @@ final class LinkStateTests: XCTestCase {
         XCTAssertFalse(shouldRefreshOnForeground(modeIsLive: true, reconnectSuppressed: false, alreadyRefreshing: true))
         XCTAssertTrue(shouldRefreshOnForeground(modeIsLive: true, reconnectSuppressed: false, alreadyRefreshing: false))
     }
+
+    func testHttpFailureIsNotPresentedAsSyncedAndFractionalDatesParse() {
+        XCTAssertTrue(httpFailureRevokesPairing(statusCode: 401))
+        XCTAssertFalse(httpFailureRevokesPairing(statusCode: 429))
+        XCTAssertEqual(reachAfterHttpFailure(statusCode: 429), .offline)
+        XCTAssertEqual(reachAfterHttpFailure(statusCode: 500), .offline)
+        XCTAssertNotNil(parseRemoteDate("2026-11-08T01:30:00Z"))
+        XCTAssertNotNil(parseRemoteDate("2026-11-08T01:30:00.000Z"))
+        XCTAssertNil(parseRemoteDate("明天"))
+    }
 }

@@ -45,7 +45,7 @@ export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos
   const [editError, setEditError] = useState('')
   const [editSaving, setEditSaving] = useState(false)
   const [captureError, setCaptureError] = useState('')
-  const [baseUpdatedAt, setBaseUpdatedAt] = useState('')
+  const [baseRevision, setBaseRevision] = useState(0)
   const clientKey = useRef<string | null>(null)
   const captureRef = useRef<HTMLTextAreaElement>(null)
 
@@ -96,7 +96,7 @@ export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos
     setEditingId(memo.id)
     setDraft(memo.content)
     setDraftDue(toLocalInput(memo.due_at))
-    setBaseUpdatedAt(memo.updated_at ?? '')
+    setBaseRevision(memo.revision ?? 0)
     setEditError('')
   }
 
@@ -118,7 +118,7 @@ export function MemoRail({ memos, onCollapse, onStage, focusToken = 0 }: { memos
     void window.lot.updateMemo(editingId, {
       content,
       dueAt: draftDue ? new Date(draftDue).toISOString() : null,
-      baseUpdatedAt
+      baseRevision
     }).then(
       (result) => {
         setEditSaving(false)

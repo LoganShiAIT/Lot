@@ -275,7 +275,7 @@ struct MemoPhoneView: View {
                                     guard let current = editing, !editSaving else { return }
                                     editSaving = true
                                     Task {
-                                        let result = await session.updateMemo(id: current.id, content: editDraft, dueAt: editDue, baseUpdatedAt: current.updatedAt)
+                                        let result = await session.updateMemo(id: current.id, content: editDraft, dueAt: editDue, baseRevision: current.revision ?? 0)
                                         editSaving = false
                                         switch result {
                                         case .saved:
@@ -448,10 +448,7 @@ private func statusTitle(_ status: String) -> String {
 }
 
 private func isOverdue(_ memo: MemoDTO) -> Bool {
-    guard let due = memo.dueAt else { return false }
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime]
-    guard let date = formatter.date(from: due) else { return false }
+    guard let due = memo.dueAt, let date = parseRemoteDate(due) else { return false }
     return date < Date()
 }
 

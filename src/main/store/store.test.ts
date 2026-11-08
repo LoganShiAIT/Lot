@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -147,12 +147,47 @@ test('半截 JSON 和写入失败都不会盖掉原来的备忘', () => {
   const liveDir = mkdtempSync(join(tmpdir(), 'lot-live-'))
   const live = new LotStore(liveDir)
   live.addMemo('还在', { source: 'manual' })
-  const saved = readFileSync(join(liveDir, 'lot-data.json'), 'utf8')
   mkdirSync(join(liveDir, 'lot-data.json.tmp'))
-  assert.throws(() => live.addMemo('不会写入', { source: 'manual' }))
-  assert.equal(readFileSync(join(liveDir, 'lot-data.json'), 'utf8'), saved)
-  assert.equal(saved.includes('还在'), true)
-  assert.equal(saved.includes('不会写入'), false)
+  assert.throws(() => live.addMemo('不会写入', { source: 'manual', clientKey: 'retry-key-01' }), /已撤销/)
+  assert.equal(live.listMemos().some((item) => item.content === '不会写入'), false)
+  assert.throws(() => live.addMemo('第二次也失败', { source: 'manual', clientKey: 'retry-key-01' }))
+  assert.equal(live.listMemos().filter((item) => item.client_key === 'retry-key-01').length, 0)
+  const kept = live.listMemos().find((item) => item.content === '还在')
+  assert.ok(kept)
+  const revisionBefore = kept.revision
+  assert.throws(() => live.updateMemo(kept.id, { content: '改失败' }, revisionBefore), /已撤销/)
+  assert.equal(live.getMemo(kept.id)?.content, '还在')
+  assert.equal(live.getMemo(kept.id)?.revision, revisionBefore)
+  rmSync(join(liveDir, 'lot-data.json.tmp'), { recursive: true })
+  const written = live.addMemo('补记成功', { source: 'manual', clientKey: 'retry-key-01' })
+  assert.equal(written.content, '补记成功')
+  assert.equal(live.listMemos().filter((item) => item.client_key === 'retry-key-01').length, 1)
+  const after = readFileSync(join(liveDir, 'lot-data.json'), 'utf8')
+  assert.equal(after.includes('还在'), true)
+  assert.equal(after.includes('不会写入'), false)
+  assert.equal(after.includes('补记成功'), true)
+  assert.equal(after.includes(liveDir), false)
+})
+
+test('同一毫秒里的连续修改各自有版本，旧版本不能覆盖新内容', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lot-rev-'))
+  const store = new LotStore(dir, () => new Date('2026-11-08T00:00:00.000Z'))
+  const memo = store.addMemo('起点', { source: 'manual' })
+  const originalRevision = memo.revision
+  let revision = originalRevision
+  let latest = memo.content
+  for (let i = 0; i < 30; i++) {
+    const next = store.updateMemo(memo.id, { content: `第${i}次` }, revision)
+    assert.ok(next)
+    assert.equal(next?.updated_at, memo.updated_at)
+    assert.notEqual(next?.revision, revision)
+    revision = next?.revision ?? revision
+    latest = next?.content ?? latest
+  }
+  assert.equal(latest, '第29次')
+  assert.throws(() => store.updateMemo(memo.id, { content: '用最初版本覆盖' }, originalRevision), MemoConflict)
+  assert.equal(store.getMemo(memo.id)?.content, '第29次')
+  assert.equal(store.getMemo(memo.id)?.revision, revision)
 })
 
 test('旧文件缺少备忘字段时仍保留对话，版本不对就不会覆盖', () => {
@@ -165,10 +200,9 @@ test('旧文件缺少备忘字段时仍保留对话，版本不对就不会覆�
   assert.equal(store.listMessages('default').some((m) => m.content === '旧对话'), true)
   const memo = store.addMemo('后来记下', { source: 'manual' })
   assert.equal(store.listMessages('default').some((m) => m.content === '旧对话'), true)
-  const stamp = memo.updated_at
-  assert.throws(() => store.updateMemo(memo.id, { content: '别人的修改' }, '2000-01-01T00:00:00.000Z'), MemoConflict)
+  assert.throws(() => store.updateMemo(memo.id, { content: '别人的修改' }, 0), MemoConflict)
   assert.equal(store.getMemo(memo.id)?.content, '后来记下')
-  assert.equal(store.updateMemo(memo.id, { content: '自己的修改' }, stamp)?.content, '自己的修改')
+  assert.equal(store.updateMemo(memo.id, { content: '自己的修改' }, memo.revision)?.content, '自己的修改')
   assert.equal(store.getMemo(memo.id)?.status, 'active')
 })
 

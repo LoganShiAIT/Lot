@@ -64,3 +64,24 @@ public func presentLink(
 public func shouldRefreshOnForeground(modeIsLive: Bool, reconnectSuppressed: Bool, alreadyRefreshing: Bool) -> Bool {
     modeIsLive && !reconnectSuppressed && !alreadyRefreshing
 }
+
+/// 电脑返回了 HTTP 错误。401 要解除配对。其它状态码，包括 429，都不能画成已连接。
+public func httpFailureRevokesPairing(statusCode: Int) -> Bool {
+    statusCode == 401
+}
+
+public func reachAfterHttpFailure(statusCode: Int) -> Reach {
+    _ = statusCode
+    return .offline
+}
+
+/// 桌面 `toISOString` 带小数秒。只开 `withInternetDateTime` 时，系统解析器会拒绝这种字符串。
+public func parseRemoteDate(_ raw: String) -> Date? {
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = fractional.date(from: raw) { return date }
+    let plain = ISO8601DateFormatter()
+    plain.formatOptions = [.withInternetDateTime]
+    if let date = plain.date(from: raw) { return date }
+    return nil
+}

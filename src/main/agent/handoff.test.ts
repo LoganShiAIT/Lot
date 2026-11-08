@@ -47,3 +47,31 @@ test('放到对话后的发送会记下关联，但不自动完成备忘，也�
   assert.equal(delegated, 2)
   assert.equal(store.linksForMemo(memo.id).tasks.length, 1)
 })
+
+test('模型返回 500 时用户消息只留下一条，同一把钥匙再发不会重复', async () => {
+  const store = new LotStore(mkdtempSync(join(tmpdir(), 'lot-chat-fail-')))
+  store.saveSettings({ model: { baseUrl: 'http://127.0.0.1:9/v1', model: 'm', apiKey: 'sk-test-not-used' } })
+  const agent = new Agent(store)
+  const original = globalThis.fetch
+  globalThis.fetch = async () => new Response('upstream down', { status: 500 })
+  const seen: number[] = []
+  try {
+    await assert.rejects(agent.chat('今晚吃什么', (event) => {
+      if (event.type === 'user') seen.push(event.message.id)
+    }, () => {
+      throw new Error('不应该委派')
+    }, { clientKey: 'chat-key-01', source: 'phone' }))
+    await assert.rejects(agent.chat('今晚吃什么', (event) => {
+      if (event.type === 'user') seen.push(event.message.id)
+    }, () => {
+      throw new Error('不应该委派')
+    }, { clientKey: 'chat-key-01', source: 'phone' }))
+  } finally {
+    globalThis.fetch = original
+  }
+  const users = store.listMessages('default').filter((item) => item.role === 'user' && item.content === '今晚吃什么')
+  assert.equal(users.length, 1)
+  assert.equal(seen.length, 2)
+  assert.equal(seen[0], seen[1])
+  assert.equal(store.listMessages('default').some((item) => item.role === 'assistant'), false)
+})

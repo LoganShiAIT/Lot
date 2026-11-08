@@ -42,22 +42,28 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
 
   const save = async (patch: Partial<Pick<RemoteStatus, 'enabled' | 'allowLan' | 'allowPhoneChat' | 'allowPhoneDelegate'>>): Promise<void> => {
     setBusy(true)
-    const next = await window.lot.configureRemote({
-      enabled: patch.enabled ?? status.enabled,
-      allowLan: patch.allowLan ?? status.allowLan,
-      port: status.port,
-      allowPhoneChat: patch.allowPhoneChat ?? status.allowPhoneChat,
-      allowPhoneDelegate: patch.allowPhoneDelegate ?? status.allowPhoneDelegate
-    })
-    setStatus(next)
-    setBusy(false)
+    try {
+      const next = await window.lot.configureRemote({
+        enabled: patch.enabled ?? status.enabled,
+        allowLan: patch.allowLan ?? status.allowLan,
+        port: status.port,
+        allowPhoneChat: patch.allowPhoneChat ?? status.allowPhoneChat,
+        allowPhoneDelegate: patch.allowPhoneDelegate ?? status.allowPhoneDelegate
+      })
+      setStatus(next)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const issue = async (): Promise<void> => {
     setBusy(true)
-    const result = await window.lot.issuePairCode()
-    setStatus(result.status)
-    setBusy(false)
+    try {
+      const result = await window.lot.issuePairCode()
+      setStatus(result.status)
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (

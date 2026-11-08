@@ -11,6 +11,7 @@ export interface Task {
 }
 
 export interface Msg {
+  id?: number
   role: 'user' | 'assistant'
   content: string
   kind: 'text' | 'task-card'
@@ -28,6 +29,7 @@ export interface Memo {
   source?: 'chat' | 'manual' | 'phone'
   created_at: string
   updated_at?: string
+  revision?: number
   links?: {
     messages: { id: number; excerpt: string }[]
     tasks: { id: string; title: string; status: string }[]
@@ -63,7 +65,8 @@ export interface AppInfo {
 
 export interface LotApi {
   getHistory: () => Promise<Msg[]>
-  sendChat: (text: string, memoId?: string) => void
+  sendChat: (text: string, memoId?: string, clientKey?: string) => void
+  onUser: (cb: (message: Msg) => void) => () => void
   onDelta: (cb: (delta: string) => void) => () => void
   onTool: (cb: (ev: { phase: string; name: string; args?: string; output?: string; ok?: boolean }) => void) => () => void
   onDone: (cb: () => void) => () => void
@@ -78,7 +81,7 @@ export interface LotApi {
   stopTask: (taskId: string) => Promise<{ ok: boolean; detail?: string }>
   listMemos: () => Promise<Memo[]>
   addMemo: (content: string, dueAt?: string, clientKey?: string) => Promise<unknown>
-  updateMemo: (id: string, patch: { content?: string; dueAt?: string | null; baseUpdatedAt?: string }) => Promise<{ ok: boolean; conflict?: boolean; detail?: string }>
+  updateMemo: (id: string, patch: { content?: string; dueAt?: string | null; baseRevision?: number }) => Promise<{ ok: boolean; conflict?: boolean; detail?: string }>
   completeMemo: (id: string) => Promise<unknown>
   reopenMemo: (id: string) => Promise<unknown>
   deleteMemo: (id: string) => Promise<boolean>
