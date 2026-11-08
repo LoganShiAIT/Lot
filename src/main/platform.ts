@@ -21,6 +21,29 @@ function skipIface(name: string): boolean {
   return VIRTUAL_IFACE.test(name) || VIRTUAL_HINT.test(name)
 }
 
+/** 规范的 IPv4。带前导零的写法拒绝，避免和证书里的地址对不上。 */
+export function canonicalIPv4(value: string): string | null {
+  const parts = value.trim().split('.')
+  if (parts.length !== 4) return null
+  const numbers: string[] = []
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null
+    if (part.length > 1 && part.startsWith('0')) return null
+    const n = Number(part)
+    if (!Number.isInteger(n) || n > 255) return null
+    numbers.push(String(n))
+  }
+  return numbers.join('.')
+}
+
+/** 可以写进配对链接的地址：单播，且不是本机回环。组播和 0.0.0.0 不行。 */
+export function isPairableIPv4(ip: string): boolean {
+  const canonical = canonicalIPv4(ip)
+  if (!canonical || canonical !== ip) return false
+  const first = Number(canonical.split('.')[0])
+  return first >= 1 && first <= 223 && first !== 127
+}
+
 function isPrivateLan(address: string): boolean {
   const parts = address.split('.').map((n) => Number(n))
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false

@@ -96,6 +96,9 @@ final class PinnedSession: NSObject, URLSessionDelegate {
         self.fingerprint = fingerprint
     }
 
+    // TN2232：useCredential 会忽略信任对象原来的评估结果。因此只在 decidePinnedTrust
+    // 同时接受指纹、有效期和本次请求的主机名之后才放行。主机名用 protectionSpace.host，
+    // 不用证书里的另一个名字去顶替。读不到有效期或使用者可选名称时取消，不改成接受。
     func urlSession(
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge,
@@ -103,23 +106,68 @@ final class PinnedSession: NSObject, URLSessionDelegate {
     ) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+              let presented = presentedLeaf(leaf) else {
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
-        let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] ?? []
-        guard let leaf = chain.first else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
-            return
-        }
-        let digest = SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
-            .map { String(format: "%02x", $0) }
-            .joined()
-        if decideServerTrust(userConfirmedFingerprint: fingerprint, leafSha256Hex: digest) == .usePinnedCredential {
+        let decision = decidePinnedTrust(
+            userConfirmedFingerprint: fingerprint,
+            leaf: presented,
+            requestedHost: challenge.protectionSpace.host,
+            now: Date()
+        )
+        if decision == .usePinnedCredential {
             completionHandler(.useCredential, URLCredential(trust: trust))
         } else {
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }
+}
+
+private func presentedLeaf(_ certificate: SecCertificate) -> PresentedLeaf? {
+    let digest = SHA256.hash(data: SecCertificateCopyData(certificate) as Data)
+        .map { String(format: "%02x", $0) }
+        .joined()
+    var error: Unmanaged<CFError>?
+    guard let values = SecCertificateCopyValues(certificate, nil, &error) as? [String: Any] else { return nil }
+    guard let notBefore = certificateDate(values, "Not Valid Before"),
+          let notAfter = certificateDate(values, "Not Valid After") else {
+        return nil
+    }
+    let names = certificateNames(values["Subject Alternative Name"])
+    return PresentedLeaf(
+        sha256Hex: digest,
+        notBefore: notBefore,
+        notAfter: notAfter,
+        dnsNames: names.dns,
+        ipAddresses: names.ips
+    )
+}
+
+private func certificateDate(_ values: [String: Any], _ key: String) -> Date? {
+    guard let entry = values[key] as? [String: Any] else { return nil }
+    if let date = entry[kSecPropertyKeyValue as String] as? Date { return date }
+    return nil
+}
+
+private func certificateNames(_ raw: Any?) -> (dns: [String], ips: [String]) {
+    guard let entry = raw as? [String: Any],
+          let items = entry[kSecPropertyKeyValue as String] as? [[String: Any]] else {
+        return ([], [])
+    }
+    var dns: [String] = []
+    var ips: [String] = []
+    for item in items {
+        let label = (item[kSecPropertyKeyLabel as String] as? String) ?? ""
+        guard let value = item[kSecPropertyKeyValue as String] as? String else { continue }
+        if label.localizedCaseInsensitiveContains("DNS") { dns.append(value) }
+        if label.localizedCaseInsensitiveContains("IP") { ips.append(value) }
+    }
+    return (dns, ips)
 }
 
 struct LotClient {

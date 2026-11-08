@@ -180,10 +180,13 @@ button.chip.on { background: #2b2118; color: #f6efe4; border-color: #2b2118; }
 .phone-panel .check { display: flex; gap: 8px; align-items: center; font-size: 13px; }
 .phone-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .phone-status { grid-column: 1 / -1; font-size: 13px; line-height: 1.55; color: #f3ecdf; }
-.pair-code { display: flex; flex-direction: column; gap: 2px; background: #0d1116; border-radius: 12px; padding: 10px 12px; }
+.pair-code { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 2px; background: #0d1116; border-radius: 12px; padding: 10px 12px; }
 .pair-code strong { font-size: 28px; letter-spacing: 0.18em; color: #f3ecdf; }
 .pair-code strong.fingerprint { font-size: 13px; letter-spacing: 0.04em; word-break: break-all; }
 .pair-code em { font-style: normal; color: #8aa0ab; font-size: 12px; }
+.pair-qr { width: 180px; height: 180px; background: #fff; border-radius: 8px; }
+.pair-link { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #b7c6ce; }
+.pair-link input { width: 100%; font-size: 12px; padding: 6px 8px; border-radius: 6px; border: 1px solid #23404a; background: #0d1116; color: #f3ecdf; }
 .devices { list-style: none; grid-column: 1 / -1; }
 .devices li { padding: 4px 0; border-top: 1px solid #23404a; }
 

@@ -24,6 +24,7 @@ final class Session: ObservableObject {
     @Published var host = ""
     @Published var port = "47321"
     @Published var fingerprint = UserDefaults.standard.string(forKey: "lot.certFingerprint") ?? ""
+    @Published var pendingPair: PairPayload?
     @Published var code = ""
     @Published var deviceName = "我的 iPhone"
     @Published var status: StatusDTO?
@@ -85,6 +86,7 @@ final class Session: ObservableObject {
     }
 
     func enterDemo() {
+        pendingPair = nil
         mode = .demo
         token = nil
         reach = .unknown
@@ -97,6 +99,7 @@ final class Session: ObservableObject {
     }
 
     func disconnect() {
+        pendingPair = nil
         KeychainStore.delete(account: "device")
         token = nil
         mode = .signedOut
@@ -108,6 +111,33 @@ final class Session: ObservableObject {
         messages = []
         tasks = []
         banner = nil
+    }
+
+    func stagePairLink(_ raw: String) {
+        switch parsePairLink(raw) {
+        case .success(let payload):
+            pendingPair = payload
+            banner = "已读到配对链接。请对照电脑屏幕，确认后再配对。这一步还没有连接。"
+        case .failure(let message):
+            pendingPair = nil
+            banner = message
+        }
+    }
+
+    func cancelPendingPair() {
+        pendingPair = nil
+        banner = nil
+    }
+
+    func confirmPendingPair() async {
+        guard let pending = pendingPair else { return }
+        host = pending.host
+        port = String(pending.port)
+        fingerprint = pending.fingerprint
+        code = pending.code
+        pendingPair = nil
+        if mode == .demo { mode = .signedOut }
+        await pair()
     }
 
     func pair() async {

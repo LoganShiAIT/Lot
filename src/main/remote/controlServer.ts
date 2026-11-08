@@ -16,6 +16,8 @@ const AUTH_LIMIT = 120
 export interface ControlDeps {
   store: LotStore
   tlsDir: string
+  /** 新证书要写入的局域网地址。已有证书不会因为这个列表变化而被悄悄换掉。 */
+  sanIps?: string[]
   host: string
   port: number
   allowPhoneChat: boolean
@@ -97,14 +99,31 @@ export class ControlServer {
     return this.identity.fingerprint
   }
 
-  async rotateCertificate(): Promise<string> {
-    this.identity = await rotateIdentity(this.deps.tlsDir)
+  certificateIps(): string[] {
+    return this.identity?.ipAddresses ?? []
+  }
+
+  certificateExpired(at = this.now()): boolean {
+    if (!this.identity) return false
+    return this.identity.validTo.getTime() <= at
+  }
+
+  certificateNotice(): string {
+    if (this.identity?.replacedCorrupt) {
+      return '原来的证书文件无法读取，已生成新证书并解除已配对手机。请重新核对指纹。'
+    }
+    return ''
+  }
+
+  async rotateCertificate(sanIps: string[] = []): Promise<string> {
+    this.identity = await rotateIdentity(this.deps.tlsDir, { sanIps })
     return this.identity.fingerprint
   }
 
   async start(): Promise<void> {
     if (this.http) return
-    this.identity = await loadOrCreateIdentity(this.deps.tlsDir)
+    this.identity = await loadOrCreateIdentity(this.deps.tlsDir, { sanIps: this.deps.sanIps ?? [] })
+    if (this.identity.replacedCorrupt) this.deps.store.revokeAllDevices()
     const identity = this.identity
     return new Promise((resolve, reject) => {
       const server = createServer({ key: identity.keyPem, cert: identity.certPem }, (req, res) => {

@@ -8,6 +8,9 @@ struct LotMobileApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(session)
+                .onOpenURL { url in
+                    session.stagePairLink(url.absoluteString)
+                }
         }
     }
 }

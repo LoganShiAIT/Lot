@@ -6,7 +6,9 @@ import { LotStore, mergeSettings, type Settings, type Task } from './store/store
 import { CodexManager } from './codex/manager'
 import { CodexAppServer } from './codex/appServer'
 import { trayIconPng } from './utils/icon'
-import { pairHostForDisplay, quitWhenLastWindowCloses, remoteBindHost, usesMacAppMenu } from './platform'
+import { lanIPv4, pairHostForDisplay, quitWhenLastWindowCloses, remoteBindHost, usesMacAppMenu } from './platform'
+import { buildPairLink, explainPhoneTarget } from './remote/pairLink'
+import QRCode from 'qrcode'
 import { ControlServer, statusAfterLocalStop } from './remote/controlServer'
 import { formatFingerprint } from './remote/tlsMaterial'
 
@@ -170,6 +172,43 @@ function remoteSnapshot() {
   }
 }
 
+async function presentRemote() {
+  const snap = remoteSnapshot()
+  const certificateIps = control?.certificateIps() ?? []
+  const target = explainPhoneTarget({
+    allowLan: snap.allowLan,
+    lanIp: snap.allowLan ? lanIPv4() : null,
+    certificateIps,
+    expired: control?.certificateExpired() ?? false
+  })
+  const notice = control?.certificateNotice() ?? ''
+  let pairLink = ''
+  let pairQr = ''
+  if (target.host && snap.pair && control) {
+    pairLink = buildPairLink({
+      host: target.host,
+      port: snap.port,
+      fingerprint: control.fingerprint(),
+      code: snap.pair.code
+    }) ?? ''
+    if (pairLink) {
+      try {
+        pairQr = await QRCode.toDataURL(pairLink, { errorCorrectionLevel: 'M', margin: 1, width: 280 })
+      } catch {
+        pairQr = ''
+      }
+    }
+  }
+  return {
+    ...snap,
+    certificateIps,
+    phoneHost: target.host,
+    phoneMessage: [notice, target.message].filter(Boolean).join(' '),
+    pairLink,
+    pairQr
+  }
+}
+
 async function applyRemote() {
   if (control) {
     await control.stop()
@@ -177,10 +216,12 @@ async function applyRemote() {
   }
   remoteError = ''
   const remote = store.getSettings().remote!
-  if (!remote.enabled) return remoteSnapshot()
+  if (!remote.enabled) return presentRemote()
+  const lan = remote.allowLan ? lanIPv4() : null
   const server = new ControlServer({
     store,
     tlsDir: dataDir,
+    sanIps: lan ? [lan] : [],
     host: remoteBindHost(remote.allowLan),
     port: remote.port,
     allowPhoneChat: remote.allowPhoneChat,
@@ -207,7 +248,7 @@ async function applyRemote() {
   } catch (err) {
     remoteError = err instanceof Error ? err.message : String(err)
   }
-  return remoteSnapshot()
+  return presentRemote()
 }
 
 function memoViews() {
@@ -267,25 +308,27 @@ function registerIpc(): void {
     store.saveSettings(mergeSettings(store.getSettings(), patch ?? {}))
     return true
   })
-  ipcMain.handle('remote:status', () => remoteSnapshot())
+  ipcMain.handle('remote:status', () => presentRemote())
   ipcMain.handle('remote:configure', async (_e, patch: Settings['remote']) => {
     store.saveSettings(mergeSettings(store.getSettings(), { remote: patch }))
     return applyRemote()
   })
-  ipcMain.handle('remote:issueCode', () => {
-    if (!control) return { ok: false, detail: '请先启用手机控制', status: remoteSnapshot() }
-    return { ok: true, pair: control.issuePairCode(), status: remoteSnapshot() }
+  ipcMain.handle('remote:issueCode', async () => {
+    if (!control) return { ok: false, detail: '请先启用手机控制', status: await presentRemote() }
+    return { ok: true, pair: control.issuePairCode(), status: await presentRemote() }
   })
   ipcMain.handle('remote:rotateCert', async () => {
-    if (!control) return { ok: false, detail: '请先启用手机控制', status: remoteSnapshot() }
-    await control.rotateCertificate()
+    if (!control) return { ok: false, detail: '请先启用手机控制', status: await presentRemote() }
+    const remote = store.getSettings().remote!
+    const lan = remote.allowLan ? lanIPv4() : null
+    await control.rotateCertificate(lan ? [lan] : [])
     store.revokeAllDevices()
     const status = await applyRemote()
     return { ok: true, status }
   })
-  ipcMain.handle('remote:revoke', (_e, id: string) => {
+  ipcMain.handle('remote:revoke', async (_e, id: string) => {
     const ok = store.revokeDevice(id)
-    return { ok, status: remoteSnapshot() }
+    return { ok, status: await presentRemote() }
   })
   ipcMain.handle('model:configured', () => agent.getModelConfig() !== null)
   ipcMain.handle('codex:probe', async () => {

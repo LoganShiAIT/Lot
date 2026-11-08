@@ -44,6 +44,11 @@ export interface RemoteStatus {
   allowPhoneDelegate: boolean
   pair: { code: string; expiresAt: string } | null
   fingerprint: string
+  certificateIps: string[]
+  phoneHost: string | null
+  phoneMessage: string
+  pairLink: string
+  pairQr: string
   devices: { id: string; name: string; createdAt: string; lastSeenAt: string }[]
   error: string
 }

@@ -1,3 +1,4 @@
+import LotLogic
 import SwiftUI
 
 struct RootView: View {
@@ -20,11 +21,54 @@ struct RootView: View {
             guard phase == .active, session.shouldRefreshOnForeground() else { return }
             Task { await session.refresh() }
         }
+        .sheet(isPresented: Binding(
+            get: { session.pendingPair != nil },
+            set: { if !$0 { session.cancelPendingPair() } }
+        )) {
+            if let pending = session.pendingPair {
+                PairConfirmSheet(pending: pending)
+            }
+        }
+    }
+}
+
+private struct PairConfirmSheet: View {
+    @EnvironmentObject private var session: Session
+    let pending: PairPayload
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("还没有连接，也没有发送配对码。请对照电脑屏幕上的地址和指纹。确认后只发送这一次配对，不会执行任务。")
+                        .font(.footnote)
+                }
+                Section("将要连接") {
+                    Text(pending.host)
+                    Text("端口 \(pending.port)")
+                    Text(pending.fingerprint)
+                        .font(.footnote)
+                        .textSelection(.enabled)
+                    Text("配对码 \(pending.code)")
+                }
+                Section {
+                    Button(session.busy ? "正在配对…" : "确认配对") { Task { await session.confirmPendingPair() } }
+                        .lotGlassButton()
+                        .disabled(session.busy)
+                    Button("取消") { session.cancelPendingPair() }
+                        .disabled(session.busy)
+                }
+            }
+            .navigationTitle("确认配对")
+            .modifier(LotFormChrome())
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
 struct PairingView: View {
     @EnvironmentObject private var session: Session
+    @State private var pastedLink = ""
 
     var body: some View {
         NavigationStack {
@@ -33,6 +77,16 @@ struct PairingView: View {
                     Text("在电脑的 Lot 里打开「手机」，先启用控制，再打开「允许局域网」。把屏幕上的地址、端口和证书指纹填到下面，指纹要逐段对照，不要选信任所有证书。127.0.0.1 是电脑自己，填到手机上会连到手机自己。配对码大约 5 分钟、用一次。电脑更换证书后，旧指纹失效，需要重新对照并重新配对。令牌存在手机钥匙串，模型密钥不会到手机。连接只在你自己的局域网上走 TLS。")
                         .font(.footnote)
                         .foregroundStyle(LotColor.ink.opacity(0.7))
+                }
+                Section("从电脑带过来") {
+                    Text("可以用系统相机扫描电脑上的二维码。相机只会打开这个 App，不会马上配对。也可以把链接粘贴到下面，先看清楚地址和指纹，再点确认。")
+                        .font(.footnote)
+                        .foregroundStyle(LotColor.ink.opacity(0.7))
+                    TextField("粘贴配对链接", text: $pastedLink)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("检查链接") { session.stagePairLink(pastedLink) }
+                        .disabled(session.busy || pastedLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 Section("这台电脑") {
                     TextField("电脑上显示的地址，例如 192.168.1.20", text: $session.host)
@@ -53,7 +107,7 @@ struct PairingView: View {
                 Section {
                     Button(session.busy ? "正在配对…" : "配对") { Task { await session.pair() } }
                         .lotGlassButton()
-                        .disabled(session.busy)
+                        .disabled(session.busy || session.pendingPair != nil)
                     Button("只看演示，不连接电脑") { session.enterDemo() }
                 }
             }

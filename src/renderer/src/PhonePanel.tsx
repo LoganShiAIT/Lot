@@ -3,14 +3,9 @@ import type { RemoteStatus } from './types'
 
 function addressHint(status: RemoteStatus): string {
   const listening = status.running ? '正在监听。' : '还没有开始监听。'
+  if (status.phoneMessage) return `${listening}${status.phoneMessage}`
   if (!status.enabled) return `${listening}手机控制默认关闭。`
-  if (!status.allowLan) {
-    return `${listening}现在只监听 127.0.0.1，端口 ${status.port}。这是电脑自己，手机填这个地址会连到手机自己，所以连不上。要给手机用，请打开「允许局域网」。`
-  }
-  if (!/^\d+\.\d+\.\d+\.\d+$/.test(status.displayHost)) {
-    return `${listening}已经对局域网开放，但没有找到可填写的 IPv4。请确认电脑连着 Wi-Fi，虚拟网卡上的地址不会拿来显示。`
-  }
-  return `${listening}在手机地址栏填写 ${status.displayHost}，端口填 ${status.port}。不要填 127.0.0.1。连接是 TLS，手机必须先核对下面的证书指纹，对不上就不要配对。`
+  return `${listening}现在只监听 127.0.0.1。这是电脑自己，手机填这个地址会连到手机自己。`
 }
 
 const EMPTY: RemoteStatus = {
@@ -24,6 +19,11 @@ const EMPTY: RemoteStatus = {
   allowPhoneDelegate: false,
   pair: null,
   fingerprint: '',
+  certificateIps: [],
+  phoneHost: null,
+  phoneMessage: '',
+  pairLink: '',
+  pairQr: '',
   devices: [],
   error: ''
 }
@@ -66,7 +66,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
         <div className="rail-kicker">手机控制</div>
         <h2>让 iPhone 看这台电脑上的 Lot</h2>
         <p>
-          默认关闭。打开后只提供 TLS，不再监听明文端口。手机要先把证书指纹和这台屏幕逐字核对，对不上就不会连接。配对码 5 分钟、用一次。更换证书会解除全部已配对手机。
+          默认关闭。打开后只提供 TLS。指纹用来确认是这张证书；手机还会检查有效期，以及你填的地址是否写在证书里。地址不在证书里就更换证书，不要改成信任所有证书。配对码 5 分钟、用一次。更换证书会解除全部已配对手机。
         </p>
       </div>
       <label className="check"><input type="checkbox" checked={status.enabled} disabled={busy} onChange={(e) => void save({ enabled: e.target.checked })} />启用手机控制</label>
@@ -77,7 +77,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
       {status.error && <div className="task-error">{status.error}</div>}
       {status.fingerprint && (
         <div className="pair-code">
-          <span>证书指纹 SHA-256。在手机上核对这一行，不要打开信任所有证书。</span>
+          <span>证书指纹 SHA-256。这是证书身份，不是“信任所有证书”。地址还必须出现在这张证书里。</span>
           <strong className="fingerprint">{status.fingerprint}</strong>
         </div>
       )}
@@ -96,10 +96,30 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
       </div>
       {status.pair && (
         <div className="pair-code">
-          <span>配对码</span>
+          <span>配对码。也可以手动填，不必扫码。</span>
           <strong>{status.pair.code}</strong>
-          <em>有效至 {new Date(status.pair.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</em>
+          <em>有效至 {new Date(status.pair.expiresAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}。过期、错指纹或畸形链接都会在手机上失败。</em>
         </div>
+      )}
+      {status.pairQr && (
+        <div className="pair-code">
+          <span>配对二维码。用系统相机扫描后，在 Lot 里再点确认才会配对。</span>
+          <img className="pair-qr" alt="配对二维码" src={status.pairQr} />
+        </div>
+      )}
+      {status.pairLink && (
+        <label className="pair-link">
+          配对链接，可复制。没有设备令牌。
+          <input readOnly value={status.pairLink} onFocus={(e) => e.currentTarget.select()} />
+          <button
+            className="ghost"
+            onClick={() => {
+              void navigator.clipboard.writeText(status.pairLink).catch(() => undefined)
+            }}
+          >
+            复制链接
+          </button>
+        </label>
       )}
       <ul className="devices">
         {status.devices.length === 0 && <li className="memo-empty">还没有配对的手机</li>}
