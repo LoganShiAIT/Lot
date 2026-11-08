@@ -131,7 +131,14 @@ test('半截 JSON 和写入失败都不会盖掉原来的备忘', () => {
   writeFileSync(file, torn)
   const blocked = new LotStore(dir)
   assert.match(blocked.readError() ?? '', /没有被覆盖/)
-  assert.throws(() => blocked.addMemo('新的', { source: 'manual' }), /没有被覆盖/)
+  assert.throws(() => blocked.addMemo('新的', { source: 'manual', clientKey: 'torn-key-01' }), /没有被覆盖/)
+  assert.equal(blocked.listMemos().some((item) => item.client_key === 'torn-key-01' || item.content === '新的'), false)
+  assert.throws(() => blocked.addMemo('同钥匙', { source: 'manual', clientKey: 'torn-key-01' }), /没有被覆盖/)
+  assert.equal(blocked.listMemos().length, 0)
+  assert.equal(blocked.updateMemo('keep', { content: '改半截' }, 0), null)
+  assert.equal(blocked.listMemos().some((item) => item.content === '改半截'), false)
+  assert.throws(() => blocked.addDevice('幽灵手机', 'abc'), /没有被覆盖/)
+  assert.equal(blocked.listDeviceSummaries().length, 0)
   assert.equal(readFileSync(file, 'utf8'), torn)
   const logs: string[] = []
   const original = console.log

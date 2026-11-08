@@ -238,15 +238,27 @@ export class LotStore {
     return normalizeSettings({ model: null })
   }
 
-  private flush(): void {
+  private cloneDb(db: DbShape): DbShape {
+    return JSON.parse(JSON.stringify(db)) as DbShape
+  }
+
+  /** 数据文件被禁止写入时，在改内存之前就失败。写盘失败则回到这次修改之前。 */
+  private commit<T>(apply: () => T): T {
     if (this.persistBlocked) throw new Error(this.persistBlocked)
-    const tmp = this.file() + '.tmp'
+    const before = this.cloneDb(this.db)
     try {
+      const result = apply()
+      const tmp = this.file() + '.tmp'
       writeFileSync(tmp, JSON.stringify(this.db), 'utf-8')
       renameSync(tmp, this.file())
-      this.lastGood = JSON.parse(JSON.stringify(this.db)) as DbShape
-    } catch {
-      this.db = JSON.parse(JSON.stringify(this.lastGood)) as DbShape
+      this.lastGood = this.cloneDb(this.db)
+      return result
+    } catch (err) {
+      this.db = before
+      if (err instanceof MemoConflict) throw err
+      if (err instanceof Error && /^(备忘内容不能为空|备忘最长 4000 字|到期时间无法识别|已配对设备已达上限（8）)$/.test(err.message)) {
+        throw err
+      }
       throw new Error('数据没有写到磁盘，这次修改已撤销。')
     }
   }
@@ -257,12 +269,13 @@ export class LotStore {
 
   saveSettings(s: Settings): void {
     const next = normalizeSettings(s)
-    this.db.settings = {
-      model: next.model ? { ...next.model } : null,
-      codex: next.codex ? { ...next.codex } : undefined,
-      remote: { ...next.remote! }
-    }
-    this.flush()
+    this.commit(() => {
+      this.db.settings = {
+        model: next.model ? { ...next.model } : null,
+        codex: next.codex ? { ...next.codex } : undefined,
+        remote: { ...next.remote! }
+      }
+    })
   }
 
   addMessage(conversationId: string, role: Message['role'], content: string, opts: Partial<Message> = {}): Message {
@@ -271,22 +284,23 @@ export class LotStore {
       const existing = this.db.messages.find((item) => item.client_key === clientKey && item.role === 'user')
       if (existing) return existing
     }
-    const m: Message = {
-      id: this.db.seq.message++,
-      conversation_id: conversationId,
-      role,
-      content,
-      kind: opts.kind ?? 'text',
-      task_id: opts.task_id,
-      tool_name: opts.tool_name,
-      source: opts.source,
-      memo_id: opts.memo_id,
-      client_key: clientKey || undefined,
-      created_at: this.stamp()
-    }
-    this.db.messages.push(m)
-    this.flush()
-    return m
+    return this.commit(() => {
+      const m: Message = {
+        id: this.db.seq.message++,
+        conversation_id: conversationId,
+        role,
+        content,
+        kind: opts.kind ?? 'text',
+        task_id: opts.task_id,
+        tool_name: opts.tool_name,
+        source: opts.source,
+        memo_id: opts.memo_id,
+        client_key: clientKey || undefined,
+        created_at: this.stamp()
+      }
+      this.db.messages.push(m)
+      return m
+    })
   }
 
   listMessages(conversationId: string = DEFAULT_CONVERSATION): Message[] {
@@ -295,18 +309,21 @@ export class LotStore {
 
   createTask(input: Omit<Task, 'id' | 'created_at' | 'updated_at' | 'status'> & { status?: TaskStatus }): Task {
     const now = new Date().toISOString()
-    const t: Task = { id: randomUUID(), created_at: now, updated_at: now, status: input.status ?? 'queued', ...input }
-    this.db.tasks.push(t)
-    this.flush()
-    return t
+    return this.commit(() => {
+      const t: Task = { id: randomUUID(), created_at: now, updated_at: now, status: input.status ?? 'queued', ...input }
+      this.db.tasks.push(t)
+      return t
+    })
   }
 
   updateTask(id: string, patch: Partial<Task>): Task | null {
-    const t = this.db.tasks.find((x) => x.id === id)
-    if (!t) return null
-    Object.assign(t, patch, { updated_at: new Date().toISOString() })
-    this.flush()
-    return t
+    if (!this.db.tasks.some((item) => item.id === id)) return null
+    return this.commit(() => {
+      const t = this.db.tasks.find((item) => item.id === id)
+      if (!t) return null
+      Object.assign(t, patch, { updated_at: this.stamp() })
+      return t
+    })
   }
 
   getTask(id: string): Task | null {
@@ -318,28 +335,31 @@ export class LotStore {
   }
 
   addTaskEvent(taskId: string, method: string, payload: unknown): void {
-    this.db.task_events.push({
-      id: this.db.seq.event++,
-      task_id: taskId,
-      method,
-      payload: JSON.stringify(payload ?? null).slice(0, 4000),
-      created_at: new Date().toISOString()
+    this.commit(() => {
+      this.db.task_events.push({
+        id: this.db.seq.event++,
+        task_id: taskId,
+        method,
+        payload: JSON.stringify(payload ?? null).slice(0, 4000),
+        created_at: this.stamp()
+      })
     })
-    this.flush()
   }
 
   /** 应用重启后恢复：上一次仍在运行/排队的任务标记待核对（AC-08） */
   markInterruptedOnStartup(): number {
-    let n = 0
-    for (const t of this.db.tasks) {
-      if (t.status === 'running' || t.status === 'queued' || t.status === 'needs_input') {
-        t.status = 'pending_check'
-        t.updated_at = new Date().toISOString()
-        n++
+    if (!this.db.tasks.some((task) => task.status === 'running' || task.status === 'queued' || task.status === 'needs_input')) return 0
+    return this.commit(() => {
+      let n = 0
+      for (const task of this.db.tasks) {
+        if (task.status === 'running' || task.status === 'queued' || task.status === 'needs_input') {
+          task.status = 'pending_check'
+          task.updated_at = this.stamp()
+          n++
+        }
       }
-    }
-    if (n > 0) this.flush()
-    return n
+      return n
+    })
   }
 
   // ---- 备忘录（W-11） ----
@@ -356,21 +376,22 @@ export class LotStore {
       if (existing) return existing
     }
     const now = this.stamp()
-    const m: Memo = {
-      id: randomUUID().slice(0, 8),
-      content,
-      due_at: opts.due_at,
-      status: 'active',
-      reminded: false,
-      source: opts.source,
-      client_key: clientKey || undefined,
-      revision: 1,
-      created_at: now,
-      updated_at: now
-    }
-    this.db.memos.push(m)
-    this.flush()
-    return m
+    return this.commit(() => {
+      const m: Memo = {
+        id: randomUUID().slice(0, 8),
+        content,
+        due_at: opts.due_at,
+        status: 'active',
+        reminded: false,
+        source: opts.source,
+        client_key: clientKey || undefined,
+        revision: 1,
+        created_at: now,
+        updated_at: now
+      }
+      this.db.memos.push(m)
+      return m
+    })
   }
 
   listMemos(status?: 'active' | 'done'): Memo[] {
@@ -381,7 +402,6 @@ export class LotStore {
     const m = this.db.memos.find((item) => item.id === id)
     if (!m) return null
     const revision = typeof m.revision === 'number' && Number.isInteger(m.revision) && m.revision >= 0 ? m.revision : 0
-    m.revision = revision
     if (expectedRevision !== undefined && expectedRevision !== revision) throw new MemoConflict()
     let content = m.content
     if (patch.content !== undefined) {
@@ -399,13 +419,16 @@ export class LotStore {
         due = new Date(time).toISOString()
       }
     }
-    m.content = content
-    if (due) m.due_at = due
-    else delete m.due_at
-    m.revision = revision + 1
-    m.updated_at = this.stamp()
-    this.flush()
-    return m
+    return this.commit(() => {
+      const current = this.db.memos.find((item) => item.id === id)
+      if (!current) return null
+      current.content = content
+      if (due) current.due_at = due
+      else delete current.due_at
+      current.revision = revision + 1
+      current.updated_at = this.stamp()
+      return current
+    })
   }
 
   searchMemos(query: string): Memo[] {
@@ -415,32 +438,36 @@ export class LotStore {
   }
 
   completeMemo(id: string): Memo | null {
-    const m = this.db.memos.find((x) => x.id === id)
-    if (!m) return null
-    m.status = 'done'
-    m.revision = (typeof m.revision === 'number' ? m.revision : 0) + 1
-    m.updated_at = this.stamp()
-    this.flush()
-    return m
+    if (!this.db.memos.some((item) => item.id === id)) return null
+    return this.commit(() => {
+      const m = this.db.memos.find((item) => item.id === id)
+      if (!m) return null
+      m.status = 'done'
+      m.revision = (typeof m.revision === 'number' ? m.revision : 0) + 1
+      m.updated_at = this.stamp()
+      return m
+    })
   }
 
   /** 撤销完成。到期提醒重新武装，便于再次通知。 */
   reopenMemo(id: string): Memo | null {
-    const m = this.db.memos.find((x) => x.id === id)
-    if (!m) return null
-    m.status = 'active'
-    m.reminded = false
-    m.revision = (typeof m.revision === 'number' ? m.revision : 0) + 1
-    m.updated_at = this.stamp()
-    this.flush()
-    return m
+    if (!this.db.memos.some((item) => item.id === id)) return null
+    return this.commit(() => {
+      const m = this.db.memos.find((item) => item.id === id)
+      if (!m) return null
+      m.status = 'active'
+      m.reminded = false
+      m.revision = (typeof m.revision === 'number' ? m.revision : 0) + 1
+      m.updated_at = this.stamp()
+      return m
+    })
   }
 
   deleteMemo(id: string): boolean {
-    const before = this.db.memos.length
-    this.db.memos = this.db.memos.filter((m) => m.id !== id)
-    if (this.db.memos.length === before) return false
-    this.flush()
+    if (!this.db.memos.some((item) => item.id === id)) return false
+    this.commit(() => {
+      this.db.memos = this.db.memos.filter((item) => item.id !== id)
+    })
     return true
   }
 
@@ -464,11 +491,11 @@ export class LotStore {
   }
 
   markReminded(id: string): void {
-    const m = this.db.memos.find((x) => x.id === id)
-    if (m) {
-      m.reminded = true
-      this.flush()
-    }
+    if (!this.db.memos.some((item) => item.id === id)) return
+    this.commit(() => {
+      const m = this.db.memos.find((item) => item.id === id)
+      if (m) m.reminded = true
+    })
   }
 
   // ---- 已配对手机（只存令牌哈希） ----
@@ -476,16 +503,17 @@ export class LotStore {
   addDevice(name: string, tokenHash: string): PairedDevice {
     if (this.db.devices.length >= MAX_DEVICES) throw new Error('已配对设备已达上限（8）')
     const now = new Date().toISOString()
-    const device: PairedDevice = {
-      id: randomUUID(),
-      name: name.trim().slice(0, 40) || 'iPhone',
-      tokenHash,
-      createdAt: now,
-      lastSeenAt: now
-    }
-    this.db.devices.push(device)
-    this.flush()
-    return device
+    return this.commit(() => {
+      const device: PairedDevice = {
+        id: randomUUID(),
+        name: name.trim().slice(0, 40) || 'iPhone',
+        tokenHash,
+        createdAt: now,
+        lastSeenAt: now
+      }
+      this.db.devices.push(device)
+      return device
+    })
   }
 
   listDeviceSummaries(): DeviceSummary[] {
@@ -507,25 +535,27 @@ export class LotStore {
   }
 
   touchDevice(id: string): void {
-    const d = this.db.devices.find((x) => x.id === id)
-    if (!d) return
-    d.lastSeenAt = new Date().toISOString()
-    this.flush()
+    if (!this.db.devices.some((item) => item.id === id)) return
+    this.commit(() => {
+      const device = this.db.devices.find((item) => item.id === id)
+      if (device) device.lastSeenAt = this.stamp()
+    })
   }
 
   revokeDevice(id: string): boolean {
-    const before = this.db.devices.length
-    this.db.devices = this.db.devices.filter((d) => d.id !== id)
-    if (this.db.devices.length === before) return false
-    this.flush()
+    if (!this.db.devices.some((item) => item.id === id)) return false
+    this.commit(() => {
+      this.db.devices = this.db.devices.filter((item) => item.id !== id)
+    })
     return true
   }
 
   revokeAllDevices(): number {
     const n = this.db.devices.length
     if (n === 0) return 0
-    this.db.devices = []
-    this.flush()
+    this.commit(() => {
+      this.db.devices = []
+    })
     return n
   }
 }
