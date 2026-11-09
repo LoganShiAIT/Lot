@@ -9,10 +9,18 @@ import { LotStore, type Task } from '../src/main/store/store'
 import { TOOL_DEFS, executeTool } from '../src/main/tools'
 import { MARK_COLOR, markAlpha, trayIconPng } from '../src/main/utils/icon'
 import Shell, { type ShellProps } from '../src/renderer/src/Shell'
-import { asksToSeeMemos, memosWereRequested, nearestUnfinished, rosterEntries, type TaskView } from '../src/renderer/src/shellState'
+import { asksToSeeMemos, memoSheetOrder, memosWereRequested, nearestUnfinished, rosterEntries, type MemoView, type TaskView } from '../src/renderer/src/shellState'
 
 const root = process.cwd()
 let failed = 0
+
+/** 输入顺序故意打乱：已完成在最前，晚到期在早到期之前。 */
+const MIXED_MEMOS: MemoView[] = [
+  { id: 'done', content: '已完成', status: 'done', created_at: '2026-11-01T00:00:00.000Z', due_at: '2026-11-02T00:00:00.000Z' },
+  { id: 'none', content: '无到期', status: 'active', created_at: '2026-11-03T00:00:00.000Z' },
+  { id: 'late', content: '后到期', status: 'active', created_at: '2026-11-02T00:00:00.000Z', due_at: '2026-11-09T00:00:00.000Z' },
+  { id: 'soon', content: '先到期', status: 'active', created_at: '2026-11-01T00:00:00.000Z', due_at: '2026-11-08T00:00:00.000Z' }
+]
 
 function check(name: string, ok: boolean, detail = ''): void {
   console.log(`${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`)
@@ -71,7 +79,6 @@ function renderShell(overrides: Partial<ShellProps> = {}): string {
     residents: [],
     memos: [],
     memoRequested: false,
-    memoExpanded: false,
     modelName: 'deepseek-chat',
     input: '',
     streaming: false,
@@ -85,8 +92,9 @@ function renderShell(overrides: Partial<ShellProps> = {}): string {
     onOpenTask: () => {},
     onOpenResident: () => {},
     onToggleMemo: () => {},
-    onAddMemo: () => {},
+    onCloseMemo: () => {},
     onCompleteMemo: () => {},
+    onReopenMemo: () => {},
     onAppend: async () => ({ ok: true }),
     onStop: async () => ({ ok: true }),
     onReply: async () => ({ ok: true }),
@@ -302,10 +310,17 @@ async function main(): Promise<void> {
     { id: 'soon', content: '先交报告', status: 'active', created_at: '2026-11-02T00:00:00.000Z', due_at: '2026-11-08T00:00:00.000Z' }
   ])
   check('最近一条是更早到期的', nearer?.content === '先交报告')
+  const sheetOrder = memoSheetOrder(MIXED_MEMOS)
+  check('浮层排序：有到期的未完成在前，已完成垫底', sheetOrder.map((memo) => memo.content).join(',') === '先到期,后到期,无到期,已完成')
 
   const emptyHtml = renderShell()
   const emptyColumn = column(emptyHtml)
-  check('空对话问话在列内', emptyColumn.includes('想先讨论，还是直接做一件事？') && emptyColumn.includes('说「帮我做」，这条对话仍然开着。'))
+  check(
+    '空对话只剩写给 Lot，没有两句说明',
+    emptyColumn.includes('写给 Lot') &&
+      !emptyColumn.includes('想先讨论，还是直接做一件事？') &&
+      !emptyColumn.includes('说「帮我做」，这条对话仍然开着。')
+  )
   check('空对话输入居中且没有建议', emptyColumn.includes('data-composer="center"') && !emptyColumn.includes('发送') && !emptyColumn.includes('建议') && !emptyHtml.includes('开始对话'))
   check('空对话有模型名', emptyColumn.includes('deepseek-chat') && !emptyColumn.includes('附件') && !emptyColumn.includes('语音'))
   check('名册是 Lot 加设置，没有搜索和历史', emptyHtml.includes('>Lot<') && emptyHtml.includes('>设置<') && !emptyHtml.includes('搜索') && !emptyHtml.includes('历史'))
@@ -332,6 +347,11 @@ async function main(): Promise<void> {
   const settingsAt = rosterHtml.lastIndexOf('>设置<')
   check('名册顺序是主 Lot、临时、常驻、设置', lotAt >= 0 && lotAt < tempAt && tempAt < residentAt && residentAt < settingsAt)
   check('派出的只用内块', rosterHtml.split('data-mark="inner"').length - 1 === 2)
+  const runningHtml = renderShell({
+    tasks: [viewTask({ id: 't1', title: '排队甲', status: 'running' })],
+    messages: [{ role: 'user', content: '你好', kind: 'text' }]
+  })
+  check('进行中任务只在名册，列顶没有任务条', runningHtml.includes('data-bot-kind="temporary"') && !runningHtml.includes('task-strip'))
 
   const shared = [
     viewTask({ id: 'a', title: '甲任务', status: 'running', instruction: '甲的正文', updated_at: '2026-11-07T02:00:00.000Z' }),
@@ -340,29 +360,39 @@ async function main(): Promise<void> {
   const indexHtml = column(renderShell({ surface: { kind: 'tasks' }, tasks: shared }))
   const openedHtml = column(renderShell({ surface: { kind: 'task', taskId: 'a' }, tasks: shared }))
   check('任务索引用同一张表', indexHtml.includes('甲任务') && indexHtml.includes('乙任务'))
+  check('空任务表不印说明', !column(renderShell({ surface: { kind: 'tasks' } })).includes('还没有任务。'))
+  const appSrc = readFileSync(join(root, 'src/renderer/src/App.tsx'), 'utf8')
+  check(
+    '设置字段没有说明段落和用法括号',
+    !appSrc.includes('只留在这台电脑上') && !appSrc.includes('（OpenAI 兼容）</label>') && !appSrc.includes('（可选。留空则自动查找')
+  )
   check('打开任务仍可追加和停止', openedHtml.includes('甲的正文') && openedHtml.includes('追加') && openedHtml.includes('停止') && openedHtml.includes('data-composer="bottom"'))
 
-  const hidden = renderShell({
-    memos: [{ id: 'm', content: '先交报告', status: 'active', created_at: '2026-11-07T00:00:00.000Z', due_at: '2026-11-08T00:00:00.000Z' }]
-  })
-  check('备忘默认不显示', !hidden.includes('条未完成') && !hidden.includes('先交报告'))
-  const banner = column(renderShell({
-    memoRequested: true,
-    memos: [
-      { id: 'late', content: '后交报告', status: 'active', created_at: '2026-11-01T00:00:00.000Z', due_at: '2026-11-09T00:00:00.000Z' },
-      { id: 'soon', content: '先交报告', status: 'active', created_at: '2026-11-02T00:00:00.000Z', due_at: '2026-11-08T00:00:00.000Z' }
-    ]
-  }))
-  check('右下 banner 有未完成数和最近一条', banner.includes('data-memo="banner"') && banner.includes('2 条未完成') && banner.includes('先交报告') && !banner.includes('新备忘内容'))
-  const expanded = column(renderShell({
-    memoRequested: true,
-    memoExpanded: true,
-    memos: [{ id: 'soon', content: '先交报告', status: 'active', created_at: '2026-11-02T00:00:00.000Z' }]
-  }))
-  check('展开后可添加和完成', expanded.includes('新备忘内容') && expanded.includes('datetime-local') && expanded.includes('完成'))
+  const hidden = renderShell({ memos: MIXED_MEMOS })
+  check(
+    '备忘默认关闭，名册显示未完成数',
+    !hidden.includes('data-memo') && !hidden.includes('先到期') && hidden.includes('<span class="memo-count">3</span>')
+  )
+  const sheet = renderShell({ memoRequested: true, memos: MIXED_MEMOS })
+  check('请求备忘时出浮层，不出 banner', sheet.includes('data-memo="sheet"') && !sheet.includes('data-memo="banner"'))
+  const at = ['先到期', '后到期', '无到期', '已完成'].map((text) => sheet.indexOf(text))
+  check(
+    '浮层按排序列出且每条有勾选框',
+    at.every((position, index) => position >= 0 && (index === 0 || at[index - 1] < position)) &&
+      sheet.split('type="checkbox"').length - 1 === MIXED_MEMOS.length &&
+      sheet.split('checked=""').length - 1 === 1 &&
+      sheet.includes('memo-sheet-row done')
+  )
+  check(
+    '浮层只是清单',
+    !sheet.includes('新备忘内容') && !sheet.includes('datetime-local') && !sheet.includes('搜索') && !sheet.includes('编辑') && !sheet.includes('删除') && !sheet.includes('放进输入框')
+  )
+  check('App 不再引用 MemoRail 或 TaskStrip', !appSrc.includes('MemoRail') && !appSrc.includes('TaskStrip'))
 
   const css = readFileSync(join(root, 'src/renderer/src/styles.css'), 'utf8')
-  check('阅读列约 720、侧栏 212、不用品牌蓝', css.includes('max-width: 720px') && css.includes('width: 212px') && css.includes('border-radius: 18px') && !css.toLowerCase().includes('2f7fe0'))
+  check('阅读列约 720、侧栏 212、不用品牌蓝', css.includes('max-width: 720px') && css.includes('width: 212px') && !css.toLowerCase().includes('2f7fe0'))
+  check('壳是白底直边，用户消息仍有圆角', !css.includes('#111110') && css.includes('background: #f3f3f3') && css.includes('border-radius: 8px'))
+  check('备忘浮层绝对定位，不改列宽', /\.memo-sheet \{[^}]*position: absolute/.test(css) && /\.stage \{[^}]*position: relative/.test(css))
 
   const size = 64
   const alpha = markAlpha(size)
@@ -409,12 +439,12 @@ async function main(): Promise<void> {
       if (entry.isDirectory()) walk(path)
       else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx') || entry.name.endsWith('.css') || entry.name.endsWith('.json')) {
         const text = readFileSync(path, 'utf8')
-        if (text.includes('dsh-fish-memory') || text.toLowerCase().includes('2f7fe0')) offenders.push(path)
+        if (text.includes('dsh-fish-memory') || text.toLowerCase().includes('2f7fe0') || text.includes('#111110')) offenders.push(path)
       }
     }
   }
   walk(join(root, 'src'))
-  check('不安装 dsh-fish-memory，界面不用品牌蓝', offenders.length === 0, offenders.join(', '))
+  check('不安装 dsh-fish-memory，界面不用品牌蓝和近黑壳底', offenders.length === 0, offenders.join(', '))
 
   if (failed > 0) {
     console.log(`\n${failed} 项失败`)

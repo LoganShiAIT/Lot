@@ -233,15 +233,16 @@ button.ghost.danger:active:not(:disabled) { background: var(--lot-danger-border)
   .memo-rail { width: auto; max-height: 46%; border-right: none; border-bottom: 1px solid var(--lot-border); }
   .phone-panel { grid-template-columns: 1fr; }
 }
+body {
   font-family: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
-  background: #111110;
-  color: #f3f3f0;
-  color-scheme: dark;
+  background: #ffffff;
+  color: #1a1a1a;
+  color-scheme: light;
 }
 
 button, input, textarea, select { font-family: inherit; }
 
-.shell { display: flex; height: 100%; background: #111110; }
+.shell { display: flex; height: 100%; background: #ffffff; }
 
 .roster {
   width: 212px;
@@ -250,35 +251,38 @@ button, input, textarea, select { font-family: inherit; }
   flex-direction: column;
   gap: 4px;
   padding: 14px 10px 12px;
-  background: #0e0e0d;
-  border-right: 1px solid #2a2a28;
+  background: #f3f3f3;
+  border-right: 1px solid #e5e5e5;
   min-height: 0;
 }
 
 .roster-list { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; flex: 1; min-height: 0; }
 .roster-foot { margin-top: auto; display: flex; flex-direction: column; gap: 2px; padding-top: 8px; }
 
-.roster-row {
+/* 壳按钮带 .roster / .column 前缀：body.lot-theme 的全局 button 规则特异性更高，不加会把名册行渲染成白底圆角卡片。全局规则不改，免得带到手机栏。 */
+.roster .roster-row {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
   width: 100%;
   text-align: left;
   background: transparent;
-  color: #c8c8c2;
+  color: #1a1a1a;
   border: none;
-  border-radius: 10px;
+  border-radius: 0;
   padding: 8px 10px;
   cursor: pointer;
   font-size: 14px;
 }
-.roster-row:hover { background: #1a1a18; }
-.roster-row.selected { background: #222220; color: #f4f4f0; }
+.roster .roster-row:hover:not(:disabled) { background: #ebebeb; }
+.roster .roster-row.selected,
+.roster .roster-row.selected:hover:not(:disabled) { background: #e4e4e4; color: #1a1a1a; }
 .roster-row.primary .roster-name { font-weight: 600; letter-spacing: 0.01em; }
 .roster-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mark { flex: 0 0 auto; color: #f3f3f0; }
+.mark { flex: 0 0 auto; color: #1a1a1a; }
 
-.stage { flex: 1; min-width: 0; height: 100%; display: flex; justify-content: center; }
+.stage { flex: 1; min-width: 0; height: 100%; display: flex; justify-content: center; position: relative; }
 .column {
   width: min(720px, 100%);
   max-width: 720px;
@@ -308,25 +312,26 @@ button, input, textarea, select { font-family: inherit; }
   margin-bottom: 10px;
 }
 .ask-note { color: #9b9b94; font-size: 14px; line-height: 1.6; margin-bottom: 22px; }
-.key-entry {
+.column .key-entry {
   align-self: flex-start;
   margin: -6px 0 18px;
-  border: 1px solid #343430;
+  border: 1px solid #d9d9d9;
   background: transparent;
-  color: #f3f3f0;
-  border-radius: 999px;
+  color: #1a1a1a;
+  border-radius: 0;
   padding: 6px 12px;
   cursor: pointer;
 }
+.column .key-entry:hover:not(:disabled) { background: #f3f3f3; border-color: #d9d9d9; }
 .field-note { font-size: 12px; color: #9b9b94; line-height: 1.5; }
 
 .msg { margin: 18px 0; }
 .msg.user { display: flex; justify-content: flex-end; }
 .user-text {
   max-width: 86%;
-  background: #232320;
-  color: #f4f4f0;
-  border-radius: 18px;
+  background: #f3f3f3;
+  color: #1a1a1a;
+  border-radius: 8px;
   padding: 10px 14px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -346,128 +351,139 @@ button, input, textarea, select { font-family: inherit; }
   display: flex;
   flex-direction: column;
   gap: 4px;
-  border: 1px solid #343430;
-  background: #1a1a18;
-  border-radius: 28px;
+  border: 1px solid #d9d9d9;
+  background: #ffffff;
+  border-radius: 8px;
   padding: 10px 12px 8px 16px;
 }
-.composer-capsule:focus-within { border-color: #d9d9d2; }
+.composer-capsule:focus-within { border-color: #1a1a1a; }
+.composer textarea:focus-visible { box-shadow: none; }
 .composer textarea {
   width: 100%;
   resize: none;
   border: none;
   outline: none;
   background: transparent;
-  color: #f3f3f0;
+  color: #1a1a1a;
   font-size: 15px;
   line-height: 1.5;
 }
 .composer-meta { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 28px; }
-.model-name { font-size: 12px; color: #9b9b94; }
+.model-name { font-size: 12px; color: #6b6b6b; }
 
 button.send {
   border: none;
-  background: #f3f3f0;
-  color: #161614;
-  border-radius: 999px;
+  background: #1a1a1a;
+  color: #ffffff;
+  border-radius: 0;
   padding: 6px 14px;
   font-size: 13px;
   cursor: pointer;
 }
+button.send:hover:not(:disabled),
+button.send:active:not(:disabled) { background: #333333; border-color: transparent; }
 button.ghost {
   border: none;
-  background: #1d1d1b;
-  color: #d5d5cf;
-  border-radius: 999px;
+  background: #f3f3f3;
+  color: #1a1a1a;
+  border-radius: 0;
   padding: 6px 12px;
   font-size: 12px;
   cursor: pointer;
 }
+.column button.ghost { background: #f3f3f3; color: #1a1a1a; border: none; border-radius: 0; padding: 6px 12px; }
+.column button.ghost:hover:not(:disabled) { background: #e4e4e4; }
+.column button.ghost.danger { color: #b3261e; }
 button:disabled { opacity: 0.45; cursor: default; }
-button.danger { color: #d0d0ca; }
+button.danger { color: #b3261e; }
 
-.tool-line { font-size: 12px; color: #9b9b94; margin: 8px 0 12px; }
+.tool-line { font-size: 12px; color: #6b6b6b; margin: 8px 0 12px; }
 
 .task-index { display: flex; flex-direction: column; gap: 8px; }
 .task-index h2 { font-size: 18px; font-weight: 560; margin-bottom: 8px; }
-.task-index-row {
+.column .task-index-row {
   display: flex;
   justify-content: space-between;
   gap: 12px;
   width: 100%;
   text-align: left;
   background: transparent;
-  color: #f3f3f0;
-  border: 1px solid #2a2a28;
-  border-radius: 12px;
+  color: #1a1a1a;
+  border: 1px solid #e5e5e5;
+  border-radius: 0;
   padding: 12px 14px;
   cursor: pointer;
 }
-.task-index-status { color: #9b9b94; font-size: 12px; flex: 0 0 auto; }
+.column .task-index-row:hover:not(:disabled) { background: #f3f3f3; border-color: #e5e5e5; }
+.task-index-status { color: #6b6b6b; font-size: 12px; flex: 0 0 auto; }
 
 .task-card {
-  border: 1px solid #2a2a28;
-  border-radius: 14px;
+  border: 1px solid #e5e5e5;
+  border-radius: 0;
   padding: 12px 14px;
   margin: 8px 0 16px;
-  background: #171715;
+  background: #ffffff;
 }
 .task-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-.task-status { font-size: 12px; color: #d5d5cf; background: #222220; border-radius: 999px; padding: 2px 10px; }
-.task-cwd { font-size: 11px; color: #8d8d86; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-status { font-size: 12px; color: #1a1a1a; background: #f3f3f3; border-radius: 0; padding: 2px 10px; }
+.task-cwd { font-size: 11px; color: #6b6b6b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-instruction, .task-prompt, .task-summary, .task-error, .task-progress {
   font-size: 13px;
   line-height: 1.55;
   white-space: pre-wrap;
   margin-bottom: 8px;
 }
-.task-progress { color: #b7b7b0; background: #121211; border-radius: 8px; padding: 8px 10px; max-height: 120px; overflow-y: auto; }
-.task-prompt { color: #e6e6e0; background: #1c1c1a; border-radius: 8px; padding: 8px 10px; }
-.task-summary { color: #deded8; background: #141413; border-radius: 8px; padding: 8px 10px; }
-.task-error { color: #c8c8c2; }
+.task-progress { color: #1a1a1a; background: #f7f7f7; border-radius: 0; padding: 8px 10px; max-height: 120px; overflow-y: auto; }
+.task-prompt { color: #1a1a1a; background: #f3f3f3; border-radius: 0; padding: 8px 10px; }
+.task-summary { color: #1a1a1a; background: #f7f7f7; border-radius: 0; padding: 8px 10px; }
+.task-error { color: #b3261e; }
 .task-actions { display: flex; gap: 8px; margin-top: 4px; }
 .task-actions input, .field input, .field select, .memo-add input {
   flex: 1;
-  border-radius: 8px;
-  border: 1px solid #343430;
-  background: #121211;
-  color: #f3f3f0;
+  border-radius: 0;
+  border: 1px solid #d9d9d9;
+  background: #ffffff;
+  color: #1a1a1a;
   padding: 7px 10px;
   font-size: 13px;
   outline: none;
 }
-.task-actions input:focus, .field input:focus, .field select:focus, .memo-add input:focus { border-color: #d9d9d2; }
-.task-feedback, .memo-empty { font-size: 12px; color: #8d8d86; margin-top: 6px; }
+.task-actions input:focus, .field input:focus, .field select:focus, .memo-add input:focus { border-color: #1a1a1a; }
+.task-feedback, .memo-empty { font-size: 12px; color: #6b6b6b; margin-top: 6px; }
 
 .settings { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
-.field label { font-size: 12px; color: #9b9b94; }
+.field label { font-size: 12px; color: #6b6b6b; }
 .settings-actions { display: flex; gap: 8px; }
 
-.memo-banner {
+.memo-count { margin-left: auto; font-size: 12px; color: #6b6b6b; }
+
+/* 备忘浮层：盖在阅读列右侧，不参加 flex 排版，所以名册和阅读列宽度不变。 */
+.memo-sheet {
   position: absolute;
-  right: 28px;
-  bottom: 128px;
-  width: min(260px, calc(100% - 56px));
-  background: #1c1c1a;
-  border: 1px solid #343430;
-  border-radius: 14px;
-  padding: 8px 10px;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(340px, 100%);
+  background: #f3f3f3;
+  border-left: 1px solid #e5e5e5;
+  padding: 18px 16px;
+  overflow-y: auto;
   z-index: 2;
 }
-.memo-summary {
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  color: #f3f3f0;
-  border: none;
+.memo-sheet-head { font-size: 14px; font-weight: 600; color: #1a1a1a; margin-bottom: 8px; }
+.memo-sheet-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid #e5e5e5;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #1a1a1a;
   cursor: pointer;
-  font-size: 12px;
-  line-height: 1.45;
 }
-.memo-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.memo-add { display: flex; flex-direction: column; gap: 6px; }
-.memo-add input.due { color-scheme: dark; }
-.memo-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.memo-content { flex: 1; }
-.memo-due { font-size: 11px; color: #b7b7b0; }
+.memo-sheet-row input[type="checkbox"] { flex: 0 0 auto; width: auto; margin: 3px 0 0; padding: 0; accent-color: #1a1a1a; }
+.memo-sheet-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.memo-sheet-due { flex: 0 0 auto; font-size: 12px; color: #6b6b6b; }
+.memo-sheet-row.done .memo-sheet-text { color: #6b6b6b; text-decoration: line-through; }

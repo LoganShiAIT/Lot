@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  EMPTY_NOTE,
-  EMPTY_QUESTION,
   activeTaskForResident,
-  nearestUnfinished,
+  memoSheetOrder,
   rosterEntries,
   type MemoView,
   type ResidentView,
@@ -32,8 +30,8 @@ export interface ShellProps {
   residents: ResidentView[]
   memos: MemoView[]
   needsKey?: boolean
+  /** 备忘浮层是否打开。名册「备忘」和对话里「看备忘」打开的是同一层。 */
   memoRequested: boolean
-  memoExpanded: boolean
   modelName: string
   input: string
   streaming: boolean
@@ -43,13 +41,6 @@ export interface ShellProps {
   /** 手机控制面板（cursor 线）。提供时渲染在舞台顶部。 */
   phone?: ReactNode
   onTogglePhone?: () => void
-  /** 备忘侧栏（cursor 线）。提供时渲染在名册与舞台之间。 */
-  rail?: ReactNode
-  onToggleRail?: () => void
-  /** 进行中任务条（cursor 线）。提供时渲染在舞台列顶部。 */
-  taskStrip?: ReactNode
-  /** 输入框上方的提示条（cursor 线：备忘关联提示等）。 */
-  composerHint?: ReactNode
   dataWarning?: string
   onInput: (value: string) => void
   onSend: () => void
@@ -59,8 +50,9 @@ export interface ShellProps {
   onOpenTask: (taskId: string) => void
   onOpenResident: (residentId: string) => void
   onToggleMemo: () => void
-  onAddMemo: (content: string, due?: string) => void
+  onCloseMemo: () => void
   onCompleteMemo: (id: string) => void
+  onReopenMemo: (id: string) => void
   onAppend: (taskId: string, text: string) => Promise<TaskResult>
   onStop: (taskId: string) => Promise<TaskResult>
   onReply: (taskId: string, text: string) => Promise<TaskResult>
@@ -141,11 +133,10 @@ export default function Shell(props: ShellProps) {
               手机
             </button>
           )}
-          {props.onToggleRail && (
-            <button type="button" className="roster-row" onClick={props.onToggleRail}>
-              备忘
-            </button>
-          )}
+          <button type="button" className={`roster-row${props.memoRequested ? ' selected' : ''}`} onClick={props.onToggleMemo}>
+            备忘
+            <span className="memo-count">{props.memos.filter((memo) => memo.status === 'active').length}</span>
+          </button>
           <button type="button" className={`roster-row${props.surface.kind === 'tasks' ? ' selected' : ''}`} onClick={props.onOpenTasks}>
             任务
           </button>
@@ -154,18 +145,14 @@ export default function Shell(props: ShellProps) {
           </button>
         </div>
       </aside>
-      {props.rail}
       <div className="stage">
         {props.dataWarning && <p className="data-warning" role="alert">{props.dataWarning}</p>}
         {props.phone}
         <div className="column" data-column={props.surface.kind}>
-          {props.taskStrip}
           {props.surface.kind === 'settings' ? (
             <div className="column-body">{props.settings}</div>
           ) : showEmpty ? (
             <div className="column-body center">
-              <h1 className="ask">{EMPTY_QUESTION}</h1>
-              <p className="ask-note">{EMPTY_NOTE}</p>
               {props.needsKey && (
                 <button type="button" className="key-entry" onClick={props.onOpenSettings}>填写 API Key</button>
               )}
@@ -173,7 +160,6 @@ export default function Shell(props: ShellProps) {
             </div>
           ) : (
             <>
-              {props.composerHint && <div className="composer-hint-host">{props.composerHint}</div>}
               <div className="column-body transcript reading">
                 {props.surface.kind === 'tasks' && <TaskIndex tasks={props.tasks} onOpen={props.onOpenTask} />}
                 {props.surface.kind === 'task' && (
@@ -198,16 +184,14 @@ export default function Shell(props: ShellProps) {
               <Composer {...props} dock="bottom" />
             </>
           )}
-          {props.memoRequested && props.surface.kind !== 'settings' && (
-            <MemoBanner
-              memos={props.memos}
-              expanded={props.memoExpanded}
-              onToggle={props.onToggleMemo}
-              onAdd={props.onAddMemo}
-              onComplete={props.onCompleteMemo}
-            />
-          )}
         </div>
+        <MemoSheet
+          open={props.memoRequested}
+          memos={props.memos}
+          onClose={props.onCloseMemo}
+          onComplete={props.onCompleteMemo}
+          onReopen={props.onReopenMemo}
+        />
       </div>
     </div>
   )
@@ -300,7 +284,6 @@ function TaskIndex({ tasks, onOpen }: { tasks: TaskView[]; onOpen: (id: string) 
   return (
     <div className="task-index">
       <h2>任务</h2>
-      {ordered.length === 0 && <p className="ask-note">还没有任务。</p>}
       {ordered.map((task) => (
         <button key={task.id} type="button" className="task-index-row" onClick={() => onOpen(task.id)}>
           <span>{task.title || task.instruction.slice(0, 48)}</span>
@@ -402,66 +385,45 @@ function TaskCard({
   )
 }
 
-function MemoBanner({
+function MemoSheet({
+  open,
   memos,
-  expanded,
-  onToggle,
-  onAdd,
-  onComplete
+  onClose,
+  onComplete,
+  onReopen
 }: {
+  open: boolean
   memos: MemoView[]
-  expanded: boolean
-  onToggle: () => void
-  onAdd: (content: string, due?: string) => void
+  onClose: () => void
   onComplete: (id: string) => void
+  onReopen: (id: string) => void
 }) {
-  const [text, setText] = useState('')
-  const [due, setDue] = useState('')
-  const active = memos.filter((memo) => memo.status === 'active')
-  const nearest = nearestUnfinished(memos)
-  const fmtDue = (iso?: string): string => {
-    if (!iso) return ''
-    return new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-  }
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  if (!open) return null
+  const fmtDue = (iso: string): string =>
+    new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
   return (
-    <aside className={`memo-banner${expanded ? ' expanded' : ''}`} data-memo="banner" aria-label="备忘">
-      <button type="button" className="memo-summary" onClick={onToggle}>
-        {active.length} 条未完成{nearest ? ` · ${nearest.content}` : ''}
-      </button>
-      {expanded && (
-        <div className="memo-body">
-          <div className="memo-add">
-            <input
-              value={text}
-              placeholder="新备忘内容"
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => event.key === 'Enter' && text.trim() && onAdd(text.trim(), due || undefined)}
-            />
-            <input className="due" type="datetime-local" value={due} onChange={(event) => setDue(event.target.value)} />
-            <button
-              type="button"
-              className="send"
-              onClick={() => {
-                if (!text.trim()) return
-                onAdd(text.trim(), due || undefined)
-                setText('')
-                setDue('')
-              }}
-            >
-              添加
-            </button>
-          </div>
-          {active.length === 0 && <div className="memo-empty">没有未完成备忘。</div>}
-          {active.map((memo) => (
-            <div key={memo.id} className="memo-row">
-              <span className="memo-content">{memo.content}</span>
-              {memo.due_at && <span className="memo-due">{fmtDue(memo.due_at)}</span>}
-              <button type="button" className="ghost" onClick={() => onComplete(memo.id)}>完成</button>
-            </div>
-          ))}
-        </div>
-      )}
+    <aside className="memo-sheet" data-memo="sheet" aria-label="备忘">
+      <div className="memo-sheet-head">备忘</div>
+      {memoSheetOrder(memos).map((memo) => {
+        const done = memo.status === 'done'
+        return (
+          <label key={memo.id} className={`memo-sheet-row${done ? ' done' : ''}`}>
+            <input type="checkbox" checked={done} onChange={() => (done ? onReopen(memo.id) : onComplete(memo.id))} />
+            <span className="memo-sheet-text">{memo.content}</span>
+            {memo.due_at && <span className="memo-sheet-due">{fmtDue(memo.due_at)}</span>}
+          </label>
+        )
+      })}
     </aside>
   )
 }

@@ -1,7 +1,5 @@
 export const READING_COLUMN_MAX = 720
 export const ROSTER_WIDTH = 212
-export const EMPTY_QUESTION = '想先讨论，还是直接做一件事？'
-export const EMPTY_NOTE = '说「帮我做」，这条对话仍然开着。'
 
 export const ROSTER_ACTIVE = new Set(['queued', 'running', 'needs_input', 'pending_check'])
 
@@ -64,6 +62,20 @@ export function nearestUnfinished(memos: MemoView[]): MemoView | null {
     return [...withDue].sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!))[0]
   }
   return [...active].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
+}
+
+/** 浮层清单顺序：有到期的未完成（早的在前），无到期的未完成，已完成。同组保持原序。 */
+export function memoSheetOrder(memos: MemoView[]): MemoView[] {
+  const due = (memo: MemoView): number => (memo.due_at ? Date.parse(memo.due_at) : Number.NaN)
+  const group = (memo: MemoView): number => {
+    if (memo.status === 'done') return 2
+    return Number.isNaN(due(memo)) ? 1 : 0
+  }
+  return [...memos].sort((a, b) => {
+    const byGroup = group(a) - group(b)
+    if (byGroup !== 0) return byGroup
+    return group(a) === 0 ? due(a) - due(b) : 0
+  })
 }
 
 export function rosterEntries(tasks: TaskView[], residents: ResidentView[]): RosterEntry[] {
