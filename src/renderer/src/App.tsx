@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Shell from './Shell'
-import { asksToSeeMemos, memosWereRequested, type Surface, type TaskView } from './shellState'
+import { asksToSeeMemos, type Surface, type TaskView } from './shellState'
 import { SubmitDraft } from '../../shared/submit-draft'
 import { PhonePanel } from './PhonePanel'
 import type { LotView, Memo, Msg } from './types'
@@ -17,7 +17,6 @@ export default function App() {
   const [tasks, setTasks] = useState<Record<string, TaskView>>({})
   const [memos, setMemos] = useState<Memo[]>([])
   const [memoRequested, setMemoRequested] = useState(false)
-  const [memoExpanded, setMemoExpanded] = useState(false)
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [toolLine, setToolLine] = useState('')
@@ -26,7 +25,6 @@ export default function App() {
   const [surface, setSurface] = useState<Surface>({ kind: 'conversation' })
   const [createOpen, setCreateOpen] = useState(false)
   const [dataWarning, setDataWarning] = useState('')
-  const [pendingMemoId, setPendingMemoId] = useState<string | null>(null)
   const chatDraft = useRef(new SubmitDraft())
   const chatRequest = useRef<number | null>(null)
 
@@ -34,9 +32,7 @@ export default function App() {
     if (!window.lot) return
     void window.lot.listLots().then((list) => setLots(list))
     void window.lot.getHistory('default').then((history) => {
-      const visible = visibleHistory(history)
-      setMessages(visible)
-      setMemoRequested(memosWereRequested(visible))
+      setMessages(visibleHistory(history))
     })
     void window.lot.listTasks().then((list) => {
       const map: Record<string, TaskView> = {}
@@ -106,7 +102,6 @@ export default function App() {
       chatRequest.current = null
       setStreaming(chatDraft.current.isPending())
       setInput(chatDraft.current.getText())
-      setPendingMemoId(chatDraft.current.getMemoId())
     }
     const offDone = window.lot.onDone(() => {
       settleChat('success')
@@ -125,6 +120,7 @@ export default function App() {
           requestAnimationFrame(() => document.getElementById('phone-settings')?.scrollIntoView({ block: 'start' }))
         }
       }
+      if (target === 'memo') setMemoRequested(true)
       if (target.startsWith('lot:')) openLot(target.slice('lot:'.length))
     })
     return () => {
@@ -170,7 +166,6 @@ export default function App() {
       tasks={taskList}
       memos={memos}
       memoRequested={memoRequested}
-      memoExpanded={memoExpanded}
       modelName={modelName}
       input={input}
       streaming={streaming}
@@ -179,22 +174,6 @@ export default function App() {
       createOpen={createOpen}
       needsKey={needsKey}
       dataWarning={dataWarning}
-      composerHint={
-        pendingMemoId ? (
-          <div className="stage-hint">
-            已放入输入框，还没发送，也不会执行。点发送后才关联这条备忘，备忘不会因此自动完成。
-            <button
-              className="texty"
-              onClick={() => {
-                chatDraft.current.setMemoId(null)
-                setPendingMemoId(chatDraft.current.getMemoId())
-              }}
-            >
-              取消关联
-            </button>
-          </div>
-        ) : undefined
-      }
       settings={
         <SettingsPanel
           onClose={() => setSurface({ kind: 'conversation' })}
@@ -213,12 +192,13 @@ export default function App() {
         setCreateOpen(false)
         setSurface({ kind: 'settings' })
       }}
-      onToggleMemo={() => setMemoExpanded((value) => !value)}
-      onAddMemo={(content, due) => {
-        void window.lot?.addMemo(content, due ? new Date(due).toISOString() : undefined)
-      }}
+      onToggleMemo={() => setMemoRequested((value) => !value)}
+      onCloseMemo={() => setMemoRequested(false)}
       onCompleteMemo={(id) => {
         void window.lot?.completeMemo(id)
+      }}
+      onReopenMemo={(id) => {
+        void window.lot?.reopenMemo(id)
       }}
       onStop={(taskId) => window.lot?.stopTask(taskId) ?? Promise.resolve({ ok: false, detail: '未连接' })}
     />
@@ -285,7 +265,7 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (mo
         </select>
       </div>
       <div className="field">
-        <label>Base URL（OpenAI 兼容）</label>
+        <label>Base URL</label>
         <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.deepseek.com/v1" />
       </div>
       <div className="field">
@@ -295,10 +275,9 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (mo
       <div className="field">
         <label>API Key</label>
         <input type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="sk-…" autoComplete="off" />
-        <p className="field-note">只留在这台电脑上。保存后下次打开会自动填上，不会写进执行宿主。</p>
       </div>
       <div className="field">
-        <label>执行宿主命令（可选。留空则自动查找 dsh）</label>
+        <label>执行宿主命令</label>
         <input value={harnessCommand} onChange={(event) => setHarnessCommand(event.target.value)} placeholder="/绝对路径/dsh" />
       </div>
       <div className="settings-actions">

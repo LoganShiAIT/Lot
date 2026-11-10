@@ -1,9 +1,7 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  EMPTY_NOTE,
-  EMPTY_QUESTION,
   activeTaskForLot,
-  asksToSeeMemos,
+  memoSheetOrder,
   type MemoView,
   type Surface,
   type TaskView
@@ -32,8 +30,8 @@ export interface ShellProps {
   tasks: TaskView[]
   memos: MemoView[]
   needsKey?: boolean
+  /** 备忘浮层是否打开。名册「备忘」和对话里「看备忘」打开的是同一层。 */
   memoRequested: boolean
-  memoExpanded: boolean
   modelName: string
   input: string
   streaming: boolean
@@ -42,8 +40,6 @@ export interface ShellProps {
   /** 新建 Lot 的浮层是否打开。打开时对话留在原处。 */
   createOpen: boolean
   settings?: ReactNode
-  /** 输入框上方的提示条（备忘关联提示等）。 */
-  composerHint?: ReactNode
   dataWarning?: string
   onInput: (value: string) => void
   onSend: () => void
@@ -52,8 +48,9 @@ export interface ShellProps {
   onCreateLot: (name: string, background: string) => Promise<{ ok: boolean; detail?: string }>
   onOpenSettings: () => void
   onToggleMemo: () => void
-  onAddMemo: (content: string, due?: string) => void
+  onCloseMemo: () => void
   onCompleteMemo: (id: string) => void
+  onReopenMemo: (id: string) => void
   onStop: (taskId: string) => Promise<TaskResult>
 }
 
@@ -151,6 +148,10 @@ export default function Shell(props: ShellProps) {
           </div>
         </div>
         <div className="roster-foot">
+          <button type="button" className={`roster-row${props.memoRequested ? ' selected' : ''}`} onClick={props.onToggleMemo}>
+            备忘
+            <span className="memo-count">{props.memos.filter((memo) => memo.status === 'active').length}</span>
+          </button>
           <button type="button" className={`roster-row${props.surface.kind === 'settings' ? ' selected' : ''}`} onClick={props.onOpenSettings}>
             设置
           </button>
@@ -163,14 +164,7 @@ export default function Shell(props: ShellProps) {
             <div className="column-body">{props.settings}</div>
           ) : showEmpty ? (
             <div className="column-body center">
-              {openLot?.background ? (
-                <p className="ask-note background">{openLot.background}</p>
-              ) : (
-                <>
-                  <h1 className="ask">{EMPTY_QUESTION}</h1>
-                  <p className="ask-note">{EMPTY_NOTE}</p>
-                </>
-              )}
+              {openLot?.background && <p className="ask-note background">{openLot.background}</p>}
               {props.needsKey && (
                 <button type="button" className="key-entry" onClick={props.onOpenSettings}>填写 API Key</button>
               )}
@@ -181,19 +175,14 @@ export default function Shell(props: ShellProps) {
               {activeTask && (
                 <ExecutionLine task={activeTask} onStop={props.onStop} />
               )}
-              {props.composerHint && <div className="composer-hint-host">{props.composerHint}</div>}
               <div className="column-body transcript reading">
                 {props.messages.map((message, index) => (
-                  <Fragment key={`${message.kind}-${message.task_id ?? index}`}>
-                    <MessageRow
-                      message={message}
-                      streaming={props.streaming}
-                      last={index === props.messages.length - 1}
-                    />
-                    {message.role === 'user' && asksToSeeMemos(message.content) && index === lastMemoAsk(props.messages) && (
-                      <MemoReply memos={props.memos} onComplete={props.onCompleteMemo} />
-                    )}
-                  </Fragment>
+                  <MessageRow
+                    key={`${message.kind}-${message.task_id ?? index}`}
+                    message={message}
+                    streaming={props.streaming}
+                    last={index === props.messages.length - 1}
+                  />
                 ))}
                 {props.toolLine && <div className="tool-line">{props.toolLine}</div>}
                 <div ref={bottomRef} />
@@ -202,6 +191,13 @@ export default function Shell(props: ShellProps) {
             </>
           )}
         </div>
+        <MemoSheet
+          open={props.memoRequested}
+          memos={props.memos}
+          onClose={props.onCloseMemo}
+          onComplete={props.onCompleteMemo}
+          onReopen={props.onReopenMemo}
+        />
       </div>
     </div>
   )
@@ -349,39 +345,46 @@ function MessageRow({
   )
 }
 
-function lastMemoAsk(messages: ChatMessage[]): number {
-  let found = -1
-  messages.forEach((message, index) => {
-    if (message.role === 'user' && asksToSeeMemos(message.content)) found = index
-  })
-  return found
-}
+/** 备忘浮层清单：盖在阅读列上，勾选完成、取消勾选重新打开，Esc 关闭。 */
+function MemoSheet({
+  open,
+  memos,
+  onClose,
+  onComplete,
+  onReopen
+}: {
+  open: boolean
+  memos: MemoView[]
+  onClose: () => void
+  onComplete: (id: string) => void
+  onReopen: (id: string) => void
+}) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
 
-/** Lot 被问到备忘时，把未完成的备忘当作这句回复里的卡片。 */
-function MemoReply({ memos, onComplete }: { memos: MemoView[]; onComplete: (id: string) => void }) {
-  const active = memos
-    .filter((memo) => memo.status === 'active')
-    .sort((a, b) => Date.parse(a.due_at || a.created_at) - Date.parse(b.due_at || b.created_at))
+  if (!open) return null
+  const fmtDue = (iso: string): string =>
+    new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+
   return (
-    <div className="memo-reply" data-memo="reply">
-      {active.length === 0 && <p className="memo-empty">没有未完成的备忘。</p>}
-      {active.map((memo) => {
-        const overdue = !!memo.due_at && !Number.isNaN(Date.parse(memo.due_at)) && Date.parse(memo.due_at) < Date.now()
-        const due = memo.due_at
-          ? new Date(memo.due_at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-          : '无到期'
+    <aside className="memo-sheet" data-memo="sheet" aria-label="备忘">
+      <div className="memo-sheet-head">备忘</div>
+      {memoSheetOrder(memos).map((memo) => {
+        const done = memo.status === 'done'
         return (
-          <article key={memo.id} className={`memo-card${overdue ? ' overdue' : ''}`}>
-            <div className="memo-card-top">
-              <span className={`due-pill${overdue ? ' overdue' : ''}`}>{overdue ? `逾期 ${due}` : due}</span>
-            </div>
-            <p>{memo.content}</p>
-            <div className="memo-card-actions">
-              <button type="button" className="primary slim" onClick={() => onComplete(memo.id)}>完成</button>
-            </div>
-          </article>
+          <label key={memo.id} className={`memo-sheet-row${done ? ' done' : ''}`}>
+            <input type="checkbox" checked={done} onChange={() => (done ? onReopen(memo.id) : onComplete(memo.id))} />
+            <span className="memo-sheet-text">{memo.content}</span>
+            {memo.due_at && <span className="memo-sheet-due">{fmtDue(memo.due_at)}</span>}
+          </label>
         )
       })}
-    </div>
+    </aside>
   )
 }

@@ -1,6 +1,7 @@
-// 壳层验收（each-lot-a-person）：
+// 壳层验收（each-lot-a-person + square-shell-memo-float）：
 // 名册只列出 Lot 且每一行同一枚双环标志；窗口没有任务页/任务条/任务卡/追加输入框；
-// 两种空对话（默认两句 / 背景段落）；对话里的停止控件；存储与执行归属的关键断言；
+// 空对话只剩居中输入胶囊（不再印两句说明），有背景段落时中央是这段背景；
+// 备忘是默认关闭的直角浮层清单；对话里的停止控件；存储与执行归属的关键断言；
 // 以及原有的备忘、CSS、图标和工具门禁。
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,11 +13,19 @@ import { emptyMemory, selectEvents, selectFacts, withFact, type BotMemory } from
 import { LotStore, type Task } from '../src/main/store/store'
 import { TOOL_DEFS, executeTool } from '../src/main/tools'
 import Shell, { type ShellProps } from '../src/renderer/src/Shell'
-import { activeTaskForLot, asksToSeeMemos, memosWereRequested, nearestUnfinished, type TaskView } from '../src/renderer/src/shellState'
+import { activeTaskForLot, asksToSeeMemos, memoSheetOrder, memosWereRequested, nearestUnfinished, type MemoView, type TaskView } from '../src/renderer/src/shellState'
 import type { LotView } from '../src/renderer/src/types'
 
 const root = process.cwd()
 let failed = 0
+
+/** 输入顺序故意打乱：已完成在最前，晚到期在早到期之前。 */
+const MIXED_MEMOS: MemoView[] = [
+  { id: 'done', content: '已完成', status: 'done', created_at: '2026-11-01T00:00:00.000Z', due_at: '2026-11-02T00:00:00.000Z' },
+  { id: 'none', content: '无到期', status: 'active', created_at: '2026-11-03T00:00:00.000Z' },
+  { id: 'late', content: '后到期', status: 'active', created_at: '2026-11-02T00:00:00.000Z', due_at: '2026-11-09T00:00:00.000Z' },
+  { id: 'soon', content: '先到期', status: 'active', created_at: '2026-11-01T00:00:00.000Z', due_at: '2026-11-08T00:00:00.000Z' }
+]
 
 function check(name: string, ok: boolean, detail = ''): void {
   console.log(`${ok ? '✓' : '✗'} ${name}${detail ? ` — ${detail}` : ''}`)
@@ -56,7 +65,6 @@ function renderShell(overrides: Partial<ShellProps> = {}): string {
     tasks: [],
     memos: [],
     memoRequested: false,
-    memoExpanded: false,
     modelName: 'deepseek-chat',
     input: '',
     streaming: false,
@@ -70,8 +78,9 @@ function renderShell(overrides: Partial<ShellProps> = {}): string {
     onCreateLot: async () => ({ ok: true }),
     onOpenSettings: () => {},
     onToggleMemo: () => {},
-    onAddMemo: () => {},
+    onCloseMemo: () => {},
     onCompleteMemo: () => {},
+    onReopenMemo: () => {},
     onStop: async () => ({ ok: true }),
     ...overrides
   }
@@ -153,9 +162,21 @@ async function main(): Promise<void> {
     agentStore.listMessages(second.id).some((m) => m.role === 'assistant' && m.content.includes('开始做')))
   rmSync(agentDir, { recursive: true, force: true })
 
+  const sheetOrder = memoSheetOrder(MIXED_MEMOS)
+  check('浮层排序：有到期的未完成在前，已完成垫底', sheetOrder.map((memo) => memo.content).join(',') === '先到期,后到期,无到期,已完成')
+
   // ---- 3.1 名册只列出 Lot，同一枚标志，没有任务页 ----
   const emptyHtml = renderShell()
   check('窗口没有任务页入口', !emptyHtml.includes('>任务<') && !emptyHtml.includes('data-column="tasks"') && !emptyHtml.includes('task-index'))
+  const emptyColumn = column(emptyHtml)
+  check(
+    '空对话只剩写给 Lot，没有两句说明',
+    emptyColumn.includes('写给 Lot') &&
+      !emptyColumn.includes('想先讨论，还是直接做一件事？') &&
+      !emptyColumn.includes('说「帮我做」，这条对话仍然开着。')
+  )
+  check('空对话输入居中且没有建议', emptyColumn.includes('data-composer="center"') && !emptyColumn.includes('发送') && !emptyColumn.includes('建议') && !emptyHtml.includes('开始对话'))
+  check('空对话有模型名', emptyColumn.includes('deepseek-chat') && !emptyColumn.includes('附件') && !emptyColumn.includes('语音'))
   check('名册是 Lot 加设置，没有搜索和历史', emptyHtml.includes('>Lot<') && emptyHtml.includes('>设置<') && !emptyHtml.includes('搜索') && !emptyHtml.includes('历史'))
   check('名单下面有新建加号', emptyHtml.includes('data-add="lot"') && emptyHtml.includes('新建 Lot') && !emptyHtml.includes('>新建 Lot<'))
 
@@ -199,8 +220,10 @@ async function main(): Promise<void> {
   // ---- 3.2 两种空对话 ----
   const defaultEmpty = column(renderShell({ lots: twoLots }))
   check(
-    '叫 Lot 且无背景无消息时显示原来的两句',
-    defaultEmpty.includes('想先讨论，还是直接做一件事？') && defaultEmpty.includes('说「帮我做」，这条对话仍然开着。')
+    '叫 Lot 且无背景无消息时只剩居中输入',
+    !defaultEmpty.includes('想先讨论，还是直接做一件事？') &&
+      !defaultEmpty.includes('说「帮我做」，这条对话仍然开着。') &&
+      defaultEmpty.includes('data-composer="center"')
   )
   const backgroundEmpty = column(renderShell({ lots: twoLots, openLotId: 'lot-2', messages: [] }))
   check(
@@ -265,7 +288,7 @@ async function main(): Promise<void> {
   check('旧事件仍可召回且排在较新事件后面', recalled.map((event) => event.id).join() === 'new,old')
   check('证据太少不召回事件', selectEvents(events, '好', nowTs).length === 0)
 
-  // ---- 备忘入口 ----
+  // ---- 备忘入口与浮层 ----
   check('看备忘', asksToSeeMemos('看看我的备忘') && memosWereRequested([{ role: 'user', content: '看看我的备忘' }]))
   check('记备忘不打开列表', !asksToSeeMemos('记一下买牛奶') && !asksToSeeMemos('帮我做'))
   const nearer = nearestUnfinished([
@@ -273,21 +296,31 @@ async function main(): Promise<void> {
     { id: 'soon', content: '先交报告', status: 'active', created_at: '2026-11-02T00:00:00.000Z', due_at: '2026-11-08T00:00:00.000Z' }
   ])
   check('最近一条是更早到期的', nearer?.content === '先交报告')
-  const hidden = renderShell({
-    memos: [{ id: 'm', content: '先交报告', status: 'active', created_at: '2026-11-07T00:00:00.000Z', due_at: '2026-11-08T00:00:00.000Z' }]
-  })
-  check('备忘默认不显示', !hidden.includes('data-memo="reply"') && !hidden.includes('先交报告') && !hidden.includes('>备忘<') && !hidden.includes('memo-rail'))
-  const asked = column(renderShell({
-    messages: [{ role: 'user', content: '看看我的备忘', kind: 'text' }],
-    memos: [
-      { id: 'late', content: '后交报告', status: 'active', created_at: '2026-11-01T00:00:00.000Z', due_at: '2026-11-09T00:00:00.000Z' },
-      { id: 'soon', content: '先交报告', status: 'active', created_at: '2026-11-02T00:00:00.000Z', due_at: '2026-11-08T00:00:00.000Z' }
-    ]
-  }))
+  const hidden = renderShell({ memos: MIXED_MEMOS })
   check(
-    '问过之后备忘以卡片回到对话',
-    asked.includes('data-memo="reply"') && asked.includes('memo-card') && asked.includes('先交报告') && asked.includes('后交报告') && asked.includes('完成') && !asked.includes('data-memo="banner"') && !asked.includes('memo-rail') && !asked.includes('新备忘内容')
+    '备忘默认关闭，名册显示未完成数',
+    !hidden.includes('data-memo') && !hidden.includes('先到期') && hidden.includes('<span class="memo-count">3</span>')
   )
+  const sheet = renderShell({ memoRequested: true, memos: MIXED_MEMOS })
+  check('请求备忘时出浮层，不出 banner', sheet.includes('data-memo="sheet"') && !sheet.includes('data-memo="banner"'))
+  const at = ['先到期', '后到期', '无到期', '已完成'].map((text) => sheet.indexOf(text))
+  check(
+    '浮层按排序列出且每条有勾选框',
+    at.every((position, index) => position >= 0 && (index === 0 || at[index - 1] < position)) &&
+      sheet.split('type="checkbox"').length - 1 === MIXED_MEMOS.length &&
+      sheet.split('checked=""').length - 1 === 1 &&
+      sheet.includes('memo-sheet-row done')
+  )
+  check(
+    '浮层只是清单',
+    !sheet.includes('新备忘内容') && !sheet.includes('datetime-local') && !sheet.includes('搜索') && !sheet.includes('编辑') && !sheet.includes('删除') && !sheet.includes('放进输入框')
+  )
+  const appSrc = readFileSync(join(root, 'src/renderer/src/App.tsx'), 'utf8')
+  check(
+    '设置字段没有说明段落和用法括号',
+    !appSrc.includes('只留在这台电脑上') && !appSrc.includes('（OpenAI 兼容）</label>') && !appSrc.includes('（可选。留空则自动查找')
+  )
+  check('App 不再引用 MemoRail 或 TaskStrip', !appSrc.includes('MemoRail') && !appSrc.includes('TaskStrip'))
 
   // ---- CSS / 图标 / 工具 / 主进程门禁 ----
   const css = readFileSync(join(root, 'src/renderer/src/styles.css'), 'utf8')
@@ -296,13 +329,15 @@ async function main(): Promise<void> {
     '阅读列约 720、侧栏 212、不用品牌蓝、没有任务页样式',
     css.includes('max-width: 720px') &&
       css.includes('width: 212px') &&
-      css.includes('border-radius: 18px') &&
+      css.includes('border-radius: 8px') &&
       !cssLower.includes('2f7fe0') &&
       !cssLower.includes('1f5faf') &&
       !css.includes('#111110') &&
       !css.includes('task-strip') &&
       !css.includes('task-index')
   )
+  check('壳是白底直边，用户消息仍有圆角', css.includes('background: #f3f3f3') && css.includes('background: #ffffff'))
+  check('备忘浮层绝对定位，不改列宽', /\.memo-sheet \{[^}]*position: absolute/.test(css) && /\.stage \{[^}]*position: relative/.test(css))
 
   const primaryPng = readFileSync(join(root, 'src/main/assets/mark-primary.png'))
   const monoPng = readFileSync(join(root, 'src/main/assets/mark-mono.png'))
@@ -351,12 +386,12 @@ async function main(): Promise<void> {
       if (entry.isDirectory()) walk(path)
       else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx') || entry.name.endsWith('.css') || entry.name.endsWith('.json')) {
         const text = readFileSync(path, 'utf8')
-        if (text.includes('dsh-fish-memory') || text.toLowerCase().includes('2f7fe0')) offenders.push(path)
+        if (text.includes('dsh-fish-memory') || text.toLowerCase().includes('2f7fe0') || text.includes('#111110')) offenders.push(path)
       }
     }
   }
   walk(join(root, 'src'))
-  check('不安装 dsh-fish-memory，界面不用品牌蓝', offenders.length === 0, offenders.join(', '))
+  check('不安装 dsh-fish-memory，界面不用品牌蓝和近黑壳底', offenders.length === 0, offenders.join(', '))
   check('任务条组件已删除', !exists(join(root, 'src/renderer/src/TaskStrip.tsx')))
   check('旧数据里的任务卡片不渲染', renderShell({ messages: [{ role: 'assistant', content: 't-1', kind: 'task-card', task_id: 't-1' }] }).indexOf('task-card') === -1)
 
