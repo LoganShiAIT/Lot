@@ -64,7 +64,6 @@ function renderShell(overrides: Partial<ShellProps> = {}): string {
     messages: [],
     tasks: [],
     memos: [],
-    memoRequested: false,
     modelName: 'deepseek-chat',
     input: '',
     streaming: false,
@@ -77,10 +76,7 @@ function renderShell(overrides: Partial<ShellProps> = {}): string {
     onToggleCreate: () => {},
     onCreateLot: async () => ({ ok: true }),
     onOpenSettings: () => {},
-    onToggleMemo: () => {},
-    onCloseMemo: () => {},
     onCompleteMemo: () => {},
-    onReopenMemo: () => {},
     onStop: async () => ({ ok: true }),
     ...overrides
   }
@@ -297,23 +293,26 @@ async function main(): Promise<void> {
   ])
   check('最近一条是更早到期的', nearer?.content === '先交报告')
   const hidden = renderShell({ memos: MIXED_MEMOS })
+  check('没问就不显示备忘，名册也没有备忘入口', !hidden.includes('data-memo') && !hidden.includes('先到期') && !hidden.includes('>备忘<') && !hidden.includes('memo-count'))
+  const asked = renderShell({
+    messages: [{ role: 'user', content: '看看我的备忘', kind: 'text' }],
+    memos: MIXED_MEMOS
+  })
   check(
-    '备忘默认关闭，名册显示未完成数',
-    !hidden.includes('data-memo') && !hidden.includes('先到期') && hidden.includes('<span class="memo-count">3</span>')
+    '问过之后未完成备忘以卡片回到对话',
+    asked.includes('data-memo="reply"') &&
+      asked.includes('memo-card') &&
+      asked.includes('先到期') &&
+      asked.includes('后到期') &&
+      asked.includes('无到期') &&
+      !asked.includes('已完成') &&
+      asked.includes('完成') &&
+      !asked.includes('data-memo="sheet"') &&
+      !asked.includes('memo-rail')
   )
-  const sheet = renderShell({ memoRequested: true, memos: MIXED_MEMOS })
-  check('请求备忘时出浮层，不出 banner', sheet.includes('data-memo="sheet"') && !sheet.includes('data-memo="banner"'))
-  const at = ['先到期', '后到期', '无到期', '已完成'].map((text) => sheet.indexOf(text))
   check(
-    '浮层按排序列出且每条有勾选框',
-    at.every((position, index) => position >= 0 && (index === 0 || at[index - 1] < position)) &&
-      sheet.split('type="checkbox"').length - 1 === MIXED_MEMOS.length &&
-      sheet.split('checked=""').length - 1 === 1 &&
-      sheet.includes('memo-sheet-row done')
-  )
-  check(
-    '浮层只是清单',
-    !sheet.includes('新备忘内容') && !sheet.includes('datetime-local') && !sheet.includes('搜索') && !sheet.includes('编辑') && !sheet.includes('删除') && !sheet.includes('放进输入框')
+    '卡片不是一张能自己打开的清单',
+    !asked.includes('新备忘内容') && !asked.includes('datetime-local') && !asked.includes('搜索') && !asked.includes('编辑') && !asked.includes('删除') && !asked.includes('放进输入框')
   )
   const appSrc = readFileSync(join(root, 'src/renderer/src/App.tsx'), 'utf8')
   check(
@@ -337,7 +336,7 @@ async function main(): Promise<void> {
       !css.includes('task-index')
   )
   check('壳是白底直边，用户消息仍有圆角', css.includes('background: #f3f3f3') && css.includes('background: #ffffff'))
-  check('备忘浮层绝对定位，不改列宽', /\.memo-sheet \{[^}]*position: absolute/.test(css) && /\.stage \{[^}]*position: relative/.test(css))
+  check('备忘卡片在对话里，不是浮层', /\.memo-reply \{[^}]*flex-direction: column/.test(css) && !css.includes('.memo-sheet {'))
 
   const primaryPng = readFileSync(join(root, 'src/main/assets/mark-primary.png'))
   const monoPng = readFileSync(join(root, 'src/main/assets/mark-mono.png'))

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import Shell from './Shell'
-import { asksToSeeMemos, type Surface, type TaskView } from './shellState'
+import { type Surface, type TaskView } from './shellState'
 import { SubmitDraft } from '../../shared/submit-draft'
 import { PhonePanel } from './PhonePanel'
 import type { LotView, Memo, Msg } from './types'
@@ -16,7 +16,6 @@ export default function App() {
   const [messages, setMessages] = useState<Msg[]>([])
   const [tasks, setTasks] = useState<Record<string, TaskView>>({})
   const [memos, setMemos] = useState<Memo[]>([])
-  const [memoRequested, setMemoRequested] = useState(false)
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [toolLine, setToolLine] = useState('')
@@ -120,7 +119,6 @@ export default function App() {
           requestAnimationFrame(() => document.getElementById('phone-settings')?.scrollIntoView({ block: 'start' }))
         }
       }
-      if (target === 'memo') setMemoRequested(true)
       if (target.startsWith('lot:')) openLot(target.slice('lot:'.length))
     })
     return () => {
@@ -144,7 +142,6 @@ export default function App() {
     setStreaming(true)
     setCreateOpen(false)
     setSurface({ kind: 'conversation' })
-    if (asksToSeeMemos(snap.text.trim())) setMemoRequested(true)
     window.lot.sendChat(snap.text.trim(), openLotId, snap.memoId ?? undefined, snap.clientKey)
   }
 
@@ -165,7 +162,6 @@ export default function App() {
       messages={messages}
       tasks={taskList}
       memos={memos}
-      memoRequested={memoRequested}
       modelName={modelName}
       input={input}
       streaming={streaming}
@@ -192,13 +188,8 @@ export default function App() {
         setCreateOpen(false)
         setSurface({ kind: 'settings' })
       }}
-      onToggleMemo={() => setMemoRequested((value) => !value)}
-      onCloseMemo={() => setMemoRequested(false)}
       onCompleteMemo={(id) => {
         void window.lot?.completeMemo(id)
-      }}
-      onReopenMemo={(id) => {
-        void window.lot?.reopenMemo(id)
       }}
       onStop={(taskId) => window.lot?.stopTask(taskId) ?? Promise.resolve({ ok: false, detail: '未连接' })}
     />

@@ -27,8 +27,8 @@ export interface MemoView {
 export type Surface = { kind: 'conversation' } | { kind: 'settings' }
 
 export function asksToSeeMemos(text: string): boolean {
-  if (/(记一下|记到|别忘了|提醒我|添加备忘|新建备忘|建一条备忘|完成这件备忘)/.test(text)) return false
-  return /(看[\u4e00-\u9fff]{0,4}备忘|查[\u4e00-\u9fff]{0,4}备忘|显示备忘|打开备忘|备忘列表|我的备忘|有哪些备忘|未完成的备忘|备忘里|备忘录里)/.test(text)
+  if (/(记一下|记到|别忘了|提醒我|添加备忘|新建备忘|建一条备忘|完成这件备忘|完成备忘)/.test(text)) return false
+  return /备忘/.test(text)
 }
 
 export function memosWereRequested(messages: { role: string; content: string }[]): boolean {

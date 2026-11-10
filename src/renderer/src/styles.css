@@ -426,35 +426,3 @@ button.danger { color: #b3261e; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { font-size: 12px; color: #6b6b6b; }
 .settings-actions { display: flex; gap: 8px; }
-
-.memo-count { margin-left: auto; font-size: 12px; color: #6b6b6b; }
-
-/* 备忘浮层：盖在阅读列右侧，不参加 flex 排版，所以名册和阅读列宽度不变。 */
-.memo-sheet {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(340px, 100%);
-  background: #f3f3f3;
-  border-left: 1px solid #e5e5e5;
-  padding: 18px 16px;
-  overflow-y: auto;
-  z-index: 2;
-}
-.memo-sheet-head { font-size: 14px; font-weight: 600; color: #1a1a1a; margin-bottom: 8px; }
-.memo-sheet-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 9px 0;
-  border-bottom: 1px solid #e5e5e5;
-  font-size: 13px;
-  line-height: 1.5;
-  color: #1a1a1a;
-  cursor: pointer;
-}
-.memo-sheet-row input[type="checkbox"] { flex: 0 0 auto; width: auto; margin: 3px 0 0; padding: 0; accent-color: #1a1a1a; }
-.memo-sheet-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.memo-sheet-due { flex: 0 0 auto; font-size: 12px; color: #6b6b6b; }
-.memo-sheet-row.done .memo-sheet-text { color: #6b6b6b; text-decoration: line-through; }
