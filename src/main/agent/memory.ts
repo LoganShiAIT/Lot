@@ -15,7 +15,7 @@ export interface MemoryEvent {
   created_at: string
 }
 
-/** 常驻 Bot 的长期记忆。形状与主对话那套相同：少量事实常驻，事件按证据召回。 */
+/** 一个 Lot 的长期记忆。少量事实常驻，事件按证据召回；只进这个 Lot 的模型请求。 */
 export interface BotMemory {
   facts: MemoryFact[]
   events: MemoryEvent[]
@@ -103,22 +103,4 @@ export function selectEvents(memory: BotMemory, evidence: string, now = Date.now
     used += text.length
   }
   return picked
-}
-
-/** 只注入这个 Bot 自己的记忆。调用方不要把主对话记忆传进来。 */
-export function composeResidentInstruction(instruction: string, memory: BotMemory | null, now = Date.now()): string {
-  if (!memory) return instruction
-  const facts = selectFacts(memory)
-  const events = selectEvents(memory, instruction, now)
-  if (facts.length === 0 && events.length === 0) return instruction
-  const lines = ['以下只属于这个常驻 Bot 的记忆。']
-  if (facts.length > 0) {
-    lines.push('事实：')
-    for (const fact of facts) lines.push(`- ${fact.text}`)
-  }
-  if (events.length > 0) {
-    lines.push('事件：')
-    for (const event of events) lines.push(`- ${event.text}`)
-  }
-  return `${lines.join('\n')}\n\n${instruction}`
 }

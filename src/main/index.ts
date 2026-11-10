@@ -1,11 +1,13 @@
 // Lot 主进程：窗口(关窗驻留) + 托盘 + 系统通知 + 手机控制（默认关闭）
-import { app, BrowserWindow, Tray, Menu, Notification, nativeImage, ipcMain } from 'electron'
+import { app, BrowserWindow, Tray, Menu, Notification, ipcMain } from 'electron'
 import { join } from 'node:path'
-import { Agent } from './agent'
+import { Agent, type TaskExecutor } from './agent'
 import { LotStore, MemoConflict, mergeSettings, type Settings, type Task } from './store/store'
 import { maybeCompactIdle } from './agent/compaction'
 import { HarnessManager } from './harness/manager'
-import { markIconPng, trayIconPng } from './utils/icon'
+import { loadAppIcon, loadTrayTemplate } from './utils/icon'
+import primaryIcon from './assets/mark-primary.png?asset'
+import monoIcon from './assets/mark-mono.png?asset'
 import { lanIPv4, pairHostForDisplay, quitWhenLastWindowCloses, remoteBindHost, usesMacAppMenu } from './platform'
 import { buildPairLink, explainPhoneTarget } from './remote/pairLink'
 import QRCode from 'qrcode'
@@ -86,7 +88,7 @@ function createWindow(): void {
     minWidth: 880,
     minHeight: 560,
     title: 'Lot',
-    icon: nativeImage.createFromBuffer(markIconPng(256)),
+    icon: loadAppIcon(primaryIcon),
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 14 } }
       : {}),
@@ -115,8 +117,7 @@ function createWindow(): void {
 }
 
 function createTray(): void {
-  const image = nativeImage.createFromBuffer(trayIconPng())
-  if (process.platform === 'darwin') image.setTemplateImage(true)
+  const image = loadTrayTemplate(monoIcon)
   tray = new Tray(image)
   tray.setToolTip('Lot')
   tray.setContextMenu(
@@ -149,7 +150,10 @@ function notifyTask(task: Task): void {
     title: `Lot · ${label[task.status]}`,
     body: body.slice(0, 120)
   })
-  n.on('click', () => showWindow())
+  n.on('click', () => {
+    showWindow()
+    send('ui:open', `lot:${task.conversation_id}`)
+  })
   n.show()
 }
 
@@ -230,7 +234,8 @@ async function applyRemote() {
     allowPhoneChat: remote.allowPhoneChat,
     allowPhoneDelegate: remote.allowPhoneDelegate,
     version: app.getVersion(),
-    onChat: (text, memoId, clientKey) => runChat(text, { allowDelegate: remote.allowPhoneDelegate, source: 'phone', memoId, clientKey }),
+    onChat: (text, memoId, clientKey) =>
+      runChat(text, { lotId: 'default', allowDelegate: remote.allowPhoneDelegate, source: 'phone', memoId, clientKey }),
     onMemo: () => send('memo:update', memoViews()),
     onStopTask: async (id) => {
       const task = store.getTask(id)
@@ -259,58 +264,68 @@ function memoViews() {
   return store.listMemos().map((memo) => ({ ...memo, links: store.linksForMemo(memo.id) }))
 }
 
-function runChat(text: string, opts: { allowDelegate: boolean; source: 'desktop' | 'phone'; memoId?: string; clientKey?: string }): Promise<void> {
+function lotViews() {
+  return store.listLots().map((lot) => ({ id: lot.id, name: lot.name, background: lot.background, created_at: lot.created_at }))
+}
+
+/** 执行通道：任务挂在请求它的 Lot 名下；追加和回答打到原会话。 */
+function lotExecutor(): TaskExecutor {
+  return {
+    start: (instruction, cwd, meta) => {
+      const task = store.createTask({
+        conversation_id: meta?.lotId ?? 'default',
+        kind: 'harness',
+        title: meta?.title?.slice(0, 60) || instruction.slice(0, 60),
+        instruction,
+        cwd,
+        memo_id: meta?.memoId
+      })
+      void harness.startTask(task).catch((err: Error) => {
+        const current = store.getTask(task.id)
+        if (current && (current.status === 'queued' || current.status === 'running')) {
+          const updated = store.updateTask(task.id, { status: 'failed', error: err.message })
+          if (updated) {
+            send('task:update', updated)
+            notifyTask(updated)
+          }
+        }
+      })
+      return task
+    },
+    append: (taskId, text) => harness.append(taskId, text),
+    reply: (taskId, text) => harness.reply(taskId, text)
+  }
+}
+
+function runChat(
+  text: string,
+  opts: { lotId: string; allowDelegate: boolean; source: 'desktop' | 'phone'; memoId?: string; clientKey?: string }
+): Promise<void> {
   return (async () => {
     try {
       await agent.chat(
         text,
         (ev) => {
           if (ev.type === 'user') send('chat:user', ev.message)
-          else if (ev.type === 'delta') send('chat:delta', ev.text)
-          else if (ev.type === 'tool_start') send('chat:tool', { phase: 'start', ...ev })
-          else if (ev.type === 'tool_result') send('chat:tool', { phase: 'result', ...ev })
-          else if (ev.type === 'task_card') send('task:update', ev.task)
+          else if (ev.type === 'delta') send('chat:delta', ev.lotId, ev.text)
+          else if (ev.type === 'tool_start') send('chat:tool', { phase: 'start', lotId: ev.lotId, name: ev.name, args: ev.args })
+          else if (ev.type === 'tool_result') send('chat:tool', { phase: 'result', lotId: ev.lotId, name: ev.name, ok: ev.ok, output: ev.output })
         },
-        (instruction, cwd, meta) => {
-          const task = store.createTask({
-            conversation_id: 'default',
-            kind: 'harness',
-            title: meta?.title?.slice(0, 60) || instruction.slice(0, 60),
-            instruction,
-            cwd,
-            resident_bot_id: meta?.residentBotId
-          })
-          void harness.startTask(task).catch((err: Error) => {
-            const current = store.getTask(task.id)
-            if (current && (current.status === 'queued' || current.status === 'running')) {
-              const updated = store.updateTask(task.id, { status: 'failed', error: err.message })
-              if (updated) {
-                send('task:update', updated)
-                notifyTask(updated)
-              }
-            }
-          })
-          return task
-        },
+        lotExecutor(),
         opts
       )
       send('chat:done')
       send('memo:update', memoViews())
-      send('bot:update', residentRoster())
     } catch {
-      send('chat:error', '模型没有回复。这句话已经留在对话里，再发送同一句不会另写一条。')
+      send('chat:error', opts.lotId, '模型没有回复。这句话已经留在对话里，再发送同一句不会另写一条。')
       throw new Error('chat failed')
     }
   })()
 }
 
-/** 空闲压缩检查：用户离开满 30 分钟且未摘要文本够长时做一次压缩，其余情况静默跳过。 */
+/** 空闲压缩检查：每个 Lot 各自看空闲时钟和水位，够长才做一次压缩，其余情况静默跳过。 */
 function compactTick(): void {
   void maybeCompactIdle(store, agent.getModelConfig(), { isBusy: () => agent.isBusy() })
-}
-
-function residentRoster(): { id: string; name: string }[] {
-  return store.listResidents().map((bot) => ({ id: bot.id, name: bot.name }))
 }
 
 function registerIpc(): void {
@@ -320,9 +335,18 @@ function registerIpc(): void {
     macMenu: usesMacAppMenu(),
     dataWarning: store.readError() ?? ''
   }))
-  ipcMain.handle('chat:history', () => agent.getHistory())
+  ipcMain.handle('chat:history', (_e, lotId?: string) => agent.getHistory(lotId ?? 'default'))
   ipcMain.handle('task:list', () => store.listTasks())
-  ipcMain.handle('bot:list', () => residentRoster())
+  ipcMain.handle('lot:list', () => lotViews())
+  ipcMain.handle('lot:create', (_e, name: string, background: string) => {
+    try {
+      const lot = store.createLot(name, background)
+      send('lot:update', lotViews())
+      return { ok: true, lot: { id: lot.id, name: lot.name, background: lot.background, created_at: lot.created_at } }
+    } catch (err) {
+      return { ok: false, detail: (err as Error).message }
+    }
+  })
   ipcMain.handle('settings:get', () => {
     const settings = store.getSettings()
     return {
@@ -358,25 +382,9 @@ function registerIpc(): void {
     return { ok, status: await presentRemote() }
   })
   ipcMain.handle('model:configured', () => agent.getModelConfig() !== null)
-  ipcMain.handle('task:append', async (_e, taskId: string, text: string) => {
-    try {
-      await harness.append(taskId, text)
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, detail: (err as Error).message }
-    }
-  })
   ipcMain.handle('task:stop', async (_e, taskId: string) => {
     try {
       await harness.stop(taskId)
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, detail: (err as Error).message }
-    }
-  })
-  ipcMain.handle('task:reply', async (_e, taskId: string, text: string) => {
-    try {
-      await harness.reply(taskId, text)
       return { ok: true }
     } catch (err) {
       return { ok: false, detail: (err as Error).message }
@@ -416,33 +424,41 @@ function registerIpc(): void {
     return ok
   })
 
-  ipcMain.on('chat:send', (_e, text: string, memoId?: string, clientKey?: string) => {
-    void runChat(text, { allowDelegate: true, source: 'desktop', memoId, clientKey }).catch(() => undefined)
+  ipcMain.on('chat:send', (_e, text: string, lotId?: string, memoId?: string, clientKey?: string) => {
+    void runChat(text, { lotId: lotId ?? 'default', allowDelegate: true, source: 'desktop', memoId, clientKey }).catch(() => undefined)
   })
 }
 
 app.whenReady().then(async () => {
   dataDir = app.getPath('userData')
   store = new LotStore(dataDir)
-  agent = new Agent(store, { onResident: () => send('bot:update', residentRoster()) })
+  agent = new Agent(store)
   harness = new HarnessManager(store)
   harness.onUpdate((task) => {
     send('task:update', task)
     notifyTask(task)
   })
-  // W-08/AC-08：重启后上次运行中的任务标待核对，不虚构终态
+  // W-08/AC-08：重启后上次运行中的任务标待核对，不虚构终态，也不自动重放；
+  // 各自在所属 Lot 的对话里说明
   const resumed = store.markInterruptedOnStartup()
-  if (resumed > 0) {
-    new Notification({ title: 'Lot', body: `${resumed} 个上次运行中的任务标记为待核对` }).show()
+  for (const task of resumed) {
+    store.addMessage(
+      task.conversation_id,
+      'assistant',
+      '上次执行在这里中断了，已标记为待核对；不会再自动重放。想继续就说一声，会另开一次执行。'
+    )
+  }
+  if (resumed.length > 0) {
+    new Notification({ title: 'Lot', body: `${resumed.length} 个上次运行中的任务标记为待核对` }).show()
   }
   registerIpc()
   installMacMenu()
   await applyRemote()
   createWindow()
   createTray()
-  if (process.platform === 'darwin') app.dock?.setIcon(nativeImage.createFromBuffer(markIconPng(256)))
+  if (process.platform === 'darwin') app.dock?.setIcon(loadAppIcon(primaryIcon))
   // W-11：到期备忘检查（应用运行期间，每分钟一次，只提醒一次）；
-  // idle-context-compaction：空闲压缩检查挂在同一次驻留定时器上
+  // idle-context-compaction：每个 Lot 的空闲压缩检查挂在同一次驻留定时器上
   setInterval(() => {
     for (const m of store.dueUnreminded()) {
       const n = new Notification({ title: 'Lot · 备忘到期', body: m.content.slice(0, 160) })

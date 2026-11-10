@@ -4,13 +4,13 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from '
 import { join } from 'node:path'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import {
-  composeResidentInstruction,
   emptyMemory,
   MEMORY_WRITE_CAP,
   withEvent,
   withFact,
   type BotMemory
 } from '../agent/memory'
+import { workspaceDir } from '../harness/paths'
 
 export type TaskStatus = 'queued' | 'running' | 'needs_input' | 'completed' | 'failed' | 'stopped' | 'pending_check'
 
@@ -76,6 +76,20 @@ export interface ResidentBot {
   memory: BotMemory
 }
 
+/**
+ * 一个 Lot 一份记录（each-lot-a-person）：名字、创建时的背景段落、
+ * 自己的对话（消息按 conversation_id = Lot id 归属）、自己的记忆和压缩水位。
+ */
+export interface LotRecord {
+  id: string
+  name: string
+  /** 创建时给的一段话：新人设，或这件事的背景。只存在这个 Lot 身上。 */
+  background: string
+  created_at: string
+  memory: BotMemory
+  compaction: CompactionState
+}
+
 export interface Settings {
   model: { baseUrl: string; model: string; apiKey?: string } | null
   codex?: { cwd?: string }
@@ -129,10 +143,12 @@ interface DbShape {
   task_events: { id: number; task_id: string; method: string; payload: string; created_at: string }[]
   memos: Memo[]
   devices: PairedDevice[]
+  /** 旧文件里的常驻 Bot。读取时收成 Lot；写回时恒为空数组，仅供旧版本阅读。 */
   residents: ResidentBot[]
   settings: Settings
+  lots: LotRecord[]
+  /** 旧字段。写回时始终同步为第一个 Lot 的压缩水位和记忆，让旧构建还能打开主对话。 */
   compaction: CompactionState
-  /** 主对话长期记忆（与常驻 Bot 的记忆、备忘、任务分开） */
   memory: BotMemory
   seq: { message: number; event: number }
 }
@@ -239,6 +255,7 @@ export class LotStore {
       devices: [],
       residents: [],
       settings: this.migrateLegacySettings(),
+      lots: [this.firstLot(now, emptyMemory(), { summary: null, watermark: null, last_run_at: null })],
       compaction: { summary: null, watermark: null, last_run_at: null },
       memory: emptyMemory(),
       seq: { message: 1, event: 1 }
@@ -256,30 +273,85 @@ export class LotStore {
       return fresh
     }
     const record = parsed as Partial<DbShape>
+    // 旧版本数据文件可能缺少新增字段；缺 compaction/memory 时视为尚未压缩
+    const legacyCompaction: CompactionState = { ...fresh.compaction, ...record.compaction }
+    const legacyMemory: BotMemory =
+      record.memory && Array.isArray(record.memory.facts) && Array.isArray(record.memory.events)
+        ? record.memory
+        : fresh.memory
+    const legacyResidents = record.residents === undefined ? [] : objectRecords<ResidentBot>(record.residents)
+    const tasks = record.tasks === undefined ? fresh.tasks : objectRecords<Task>(record.tasks)
     return {
       ...fresh,
       ...record,
       messages: record.messages === undefined ? fresh.messages : objectRecords(record.messages),
-      tasks: record.tasks === undefined ? fresh.tasks : objectRecords(record.tasks),
+      tasks,
       task_events: record.task_events === undefined ? fresh.task_events : objectRecords(record.task_events),
       memos: record.memos === undefined ? fresh.memos : objectRecords<Memo>(record.memos).map((memo) => ({
         ...memo,
         revision: typeof memo.revision === 'number' && Number.isInteger(memo.revision) && memo.revision >= 0 ? memo.revision : 0
       })),
       devices: record.devices === undefined ? fresh.devices : objectRecords(record.devices),
-      residents: record.residents === undefined ? fresh.residents : objectRecords(record.residents),
-      // 旧版本数据文件可能缺少新增字段；缺 compaction/memory 时视为尚未压缩
-      compaction: { ...fresh.compaction, ...record.compaction },
-      memory:
-        record.memory && Array.isArray(record.memory.facts) && Array.isArray(record.memory.events)
-          ? record.memory
-          : fresh.memory,
+      // 没有 Lot 列表的旧文件：主对话变第一个 Lot，每个常驻 Bot 各成一个 Lot；
+      // 指向常驻 Bot 的任务改记到对应 Lot。不删除任务，不重放会话。
+      lots: this.migrateLots(record, legacyMemory, legacyCompaction, legacyResidents, tasks, now),
+      residents: [],
+      compaction: legacyCompaction,
+      memory: legacyMemory,
       settings: normalizeSettings(record.settings ?? fresh.settings),
       seq: {
         message: nonNegativeInt(record.seq?.message, fresh.seq.message),
         event: nonNegativeInt(record.seq?.event, fresh.seq.event)
       }
     }
+  }
+
+  private firstLot(now: string, memory: BotMemory, compaction: CompactionState): LotRecord {
+    return { id: DEFAULT_CONVERSATION, name: 'Lot', background: '', created_at: now, memory, compaction }
+  }
+
+  private migrateLots(
+    record: Partial<DbShape>,
+    legacyMemory: BotMemory,
+    legacyCompaction: CompactionState,
+    legacyResidents: ResidentBot[],
+    tasks: Task[],
+    now: string
+  ): LotRecord[] {
+    const stored = Array.isArray(record.lots) ? objectRecords<LotRecord>(record.lots) : []
+    if (stored.length > 0) {
+      const lots = stored.map((lot) => ({
+        id: typeof lot.id === 'string' && lot.id ? lot.id : DEFAULT_CONVERSATION,
+        name: typeof lot.name === 'string' && lot.name.trim() ? lot.name.trim() : 'Lot',
+        background: typeof lot.background === 'string' ? lot.background : '',
+        created_at: typeof lot.created_at === 'string' ? lot.created_at : now,
+        memory: lot.memory && Array.isArray(lot.memory.facts) && Array.isArray(lot.memory.events) ? lot.memory : emptyMemory(),
+        compaction: { summary: null, watermark: null, last_run_at: null, ...(lot.compaction as Partial<CompactionState>) }
+      }))
+      // 第一个 Lot 恒为 default（主对话），旧字段写回以它为准
+      const primaryAt = lots.findIndex((lot) => lot.id === DEFAULT_CONVERSATION)
+      if (primaryAt < 0) lots.unshift(this.firstLot(now, legacyMemory, legacyCompaction))
+      else if (primaryAt > 0) lots.unshift(...lots.splice(primaryAt, 1))
+      return lots
+    }
+    const lots: LotRecord[] = [this.firstLot(now, legacyMemory, legacyCompaction)]
+    for (const bot of legacyResidents) {
+      if (!bot.id || typeof bot.id !== 'string') continue
+      lots.push({
+        id: bot.id,
+        name: typeof bot.name === 'string' && bot.name.trim() ? bot.name : 'Lot',
+        background: '',
+        created_at: typeof bot.created_at === 'string' ? bot.created_at : now,
+        memory: bot.memory && Array.isArray(bot.memory.facts) && Array.isArray(bot.memory.events) ? bot.memory : emptyMemory(),
+        compaction: { summary: null, watermark: null, last_run_at: null }
+      })
+    }
+    // 指向常驻 Bot 的任务改记到对应 Lot（conversation_id 即归属）
+    const residentIds = new Set(lots.slice(1).map((lot) => lot.id))
+    for (const task of tasks) {
+      if (task.resident_bot_id && residentIds.has(task.resident_bot_id)) task.conversation_id = task.resident_bot_id
+    }
+    return lots
   }
 
   /** 迁移早期 settings.json（W-03 前的 userData 文件） */
@@ -306,6 +378,7 @@ export class LotStore {
     const before = this.cloneDb(this.db)
     try {
       const result = apply()
+      this.syncLegacyFields()
       const tmp = this.file() + '.tmp'
       writeFileSync(tmp, JSON.stringify(this.db), 'utf-8')
       renameSync(tmp, this.file())
@@ -314,11 +387,27 @@ export class LotStore {
     } catch (err) {
       this.db = before
       if (err instanceof MemoConflict) throw err
-      if (err instanceof Error && /^(备忘内容不能为空|备忘最长 4000 字|到期时间无法识别|已配对设备已达上限（8）)$/.test(err.message)) {
+      if (err instanceof Error && /^(备忘内容不能为空|备忘最长 4000 字|到期时间无法识别|已配对设备已达上限（8）|名字不能为空|背景段落不能为空)$/.test(err.message)) {
         throw err
       }
       throw new Error('数据没有写到磁盘，这次修改已撤销。')
     }
+  }
+
+  /**
+   * 旧版本只认识 default 会话、全局 memory 和 compaction。写回时把第一个 Lot
+   * （id 为 default）的消息本来就在 conversation_id 上、记忆和水位同步过去，
+   * 让旧构建至少还能打开主对话。常驻 Bot 已收成 Lot，不再写回 residents。
+   */
+  private syncLegacyFields(): void {
+    const first = this.db.lots[0]
+    if (!first) return
+    this.db.conversations = [
+      { id: DEFAULT_CONVERSATION, title: '主对话', created_at: first.created_at, updated_at: this.stamp() }
+    ]
+    this.db.memory = first.memory
+    this.db.compaction = first.compaction
+    this.db.residents = []
   }
 
   getSettings(): Settings {
@@ -407,20 +496,20 @@ export class LotStore {
 
   /**
    * 重启后不重放指令。运行中的 Codex 任务、以及运行中或等待输入的 harness 任务都标为待核对。
-   * 这里只改状态，不为旧任务创建会话。
+   * 这里只改状态，不为旧任务创建会话。返回被改动的任务，供调用方在各自的 Lot 对话里说明。
    */
-  markInterruptedOnStartup(): number {
-    if (!this.db.tasks.some((task) => task.status === 'running' || task.status === 'queued' || task.status === 'needs_input')) return 0
+  markInterruptedOnStartup(): Task[] {
+    if (!this.db.tasks.some((task) => task.status === 'running' || task.status === 'queued' || task.status === 'needs_input')) return []
     return this.commit(() => {
-      let n = 0
+      const marked: Task[] = []
       for (const task of this.db.tasks) {
         if (task.status === 'running' || task.status === 'queued' || task.status === 'needs_input') {
           task.status = 'pending_check'
           task.updated_at = this.stamp()
-          n++
+          marked.push(task)
         }
       }
-      return n
+      return marked
     })
   }
 
@@ -621,19 +710,19 @@ export class LotStore {
     return n
   }
 
-  // ---- 空闲压缩与长期记忆（idle-context-compaction） ----
+  // ---- 空闲压缩与长期记忆（idle-context-compaction，each-lot-a-person 起按 Lot 各一份） ----
 
-  getCompaction(): CompactionState {
-    return this.db.compaction
+  getLotCompaction(lotId: string): CompactionState {
+    return this.getLot(lotId)?.compaction ?? { summary: null, watermark: null, last_run_at: null }
   }
 
-  getLongTermMemory(): BotMemory {
-    return this.db.memory
+  getLotMemory(lotId: string): BotMemory {
+    return this.getLot(lotId)?.memory ?? emptyMemory()
   }
 
   /** 水位之后、尚未纳入摘要的用户/助手文本（不含任务卡片和工具消息）。 */
   listUnsummarizedTexts(conversationId: string = DEFAULT_CONVERSATION): Message[] {
-    const watermark = this.db.compaction.watermark ?? 0
+    const watermark = this.getLotCompaction(conversationId).watermark ?? 0
     return this.db.messages.filter(
       (m) =>
         m.conversation_id === conversationId &&
@@ -644,11 +733,13 @@ export class LotStore {
   }
 
   /**
-   * 压缩成功后落盘：替换摘要、把水位推进到本次纳入的最后一条消息，并合并长期记忆。
-   * 不删除也不改写任何已存消息。一次最多写入 8 条记忆；事实超过 12 条时丢掉重要度最低的。
+   * 压缩成功后落盘：替换这个 Lot 的摘要、把他的水位推进到本次纳入的最后一条消息，
+   * 并把抽出的记忆合并到他的记忆里。不动别的 Lot，也不删除或改写任何已存消息。
+   * 一次最多写入 8 条记忆；事实超过 12 条时丢掉重要度最低的。
    * 这里只存摘要文本和记忆，不保存任务或备忘的副本。
    */
   applyCompaction(input: {
+    lotId: string
     summary: string
     throughMessageId: number
     facts?: { text: string; importance: number }[]
@@ -657,9 +748,14 @@ export class LotStore {
     const summary = input.summary.trim()
     if (!summary) return
     this.commit(() => {
-      const watermark = Math.max(this.db.compaction.watermark ?? 0, input.throughMessageId)
-      this.db.compaction = { summary, watermark, last_run_at: new Date().toISOString() }
-      let memory = this.db.memory
+      const lot = this.db.lots.find((item) => item.id === input.lotId)
+      if (!lot) return
+      lot.compaction = {
+        summary,
+        watermark: Math.max(lot.compaction.watermark ?? 0, input.throughMessageId),
+        last_run_at: new Date().toISOString()
+      }
+      let memory = lot.memory
       let budget = MEMORY_WRITE_CAP
       for (const f of input.facts ?? []) {
         if (budget <= 0) break
@@ -671,59 +767,64 @@ export class LotStore {
         memory = withEvent(memory, e, new Date().toISOString())
         budget--
       }
-      this.db.memory = memory
+      lot.memory = memory
     })
   }
 
-  // ---- 常驻 Bot（与主对话记忆、临时任务分开） ----
+  // ---- Lot 名册（each-lot-a-person） ----
 
-  createResident(name: string): ResidentBot {
+  listLots(): LotRecord[] {
+    return this.db.lots
+  }
+
+  getLot(id: string): LotRecord | null {
+    return this.db.lots.find((lot) => lot.id === id) ?? null
+  }
+
+  /** 创建 Lot 只走明确的创建动作：必须有名字和非空段落。 */
+  createLot(name: string, background: string): LotRecord {
+    const trimmedName = name.trim().slice(0, 24)
+    const trimmedBackground = background.trim()
+    if (!trimmedName) throw new Error('名字不能为空')
+    if (!trimmedBackground) throw new Error('背景段落不能为空')
     const now = this.stamp()
     return this.commit(() => {
-      const bot: ResidentBot = {
+      const lot: LotRecord = {
         id: randomUUID(),
-        name: name.trim().slice(0, 24) || 'Bot',
+        name: trimmedName,
+        background: trimmedBackground,
         created_at: now,
-        memory: emptyMemory()
+        memory: emptyMemory(),
+        compaction: { summary: null, watermark: null, last_run_at: null }
       }
-      this.db.residents.push(bot)
-      return bot
-    })
-  }
-
-  listResidents(): ResidentBot[] {
-    return this.db.residents
-  }
-
-  getResident(id: string): ResidentBot | null {
-    return this.db.residents.find((bot) => bot.id === id) ?? null
-  }
-
-  addResidentFact(id: string, text: string, importance = 1): void {
-    if (!text.trim()) return
-    this.commit(() => {
-      const bot = this.getResident(id)
-      if (!bot) return
-      bot.memory = withFact(bot.memory, text.trim(), importance, new Date().toISOString())
-    })
-  }
-
-  addResidentEvent(id: string, text: string): void {
-    if (!text.trim()) return
-    this.commit(() => {
-      const bot = this.getResident(id)
-      if (!bot) return
-      bot.memory = withEvent(bot.memory, text.trim(), new Date().toISOString())
+      this.db.lots.push(lot)
+      return lot
     })
   }
 
   /**
-   * 发给执行宿主的正文。临时任务原样返回，不附带任何人设或主对话记忆。
-   * 常驻 Bot 被叫醒时，只附上它自己的事实和事件。
+   * 三行项目说明（project-workspace D4）：项目绝对路径、可以阅读整个项目、
+   * 要保存的文件只写在 workspace。新建与追加共用，放在用户原句前面。
+   */
+  workspaceStatement(cwd: string): string {
+    return (
+      `项目目录：${cwd}\n` +
+      '可以阅读这个项目目录里的文件。\n' +
+      `要保存的文件只写在 ${workspaceDir(cwd)} 里，项目目录里的其他文件只读。`
+    )
+  }
+
+  /**
+   * 发给执行宿主的正文：三行项目说明 + 空行 + 用户原句。任务上保存的
+   * instruction 仍是用户原句；Lot 的事实、事件和创建段落不进入 Harness 会话
+   * （long-term-memory 的 Worker sessions 规则）。
    */
   executionPrompt(task: Task): string {
-    if (!task.resident_bot_id) return task.instruction
-    const bot = this.getResident(task.resident_bot_id)
-    return composeResidentInstruction(task.instruction, bot?.memory ?? null)
+    return `${this.workspaceStatement(task.cwd)}\n\n${task.instruction}`
+  }
+
+  /** 追加正文与新建共用三行说明：即使这句话里写了别的路径，写的仍是原任务的项目。 */
+  appendPrompt(task: Task, text: string): string {
+    return `${this.workspaceStatement(task.cwd)}\n\n${text}`
   }
 }

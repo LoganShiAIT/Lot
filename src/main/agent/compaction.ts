@@ -1,6 +1,7 @@
-// 空闲压缩（idle-context-compaction）：
-// 用户离开满 30 分钟后，把主对话水位之后的文本收成一段摘要，并抽出长期记忆。
-// 只用主对话已配置的模型做一次非流式调用；未配置、失败或解析不出来时不推进水位。
+// 空闲压缩（idle-context-compaction，each-lot-a-person 起按 Lot 各算各的）：
+// 一个 Lot 的用户离开满 30 分钟后，把这个 Lot 水位之后的文本收成一段摘要，并抽出他的长期记忆。
+// 压缩一个 Lot 不改另一个 Lot 的消息、摘要和水位。
+// 只用已配置的模型做一次非流式调用；未配置、失败或解析不出来时不推进水位。
 // 消息日志不删不改；任务和备忘留在自己的表里，不进摘要和记忆。
 import { completeChat, type ChatMessage, type ModelConfig } from '../models/openaiCompat'
 import type { LotStore } from '../store/store'
@@ -13,7 +14,7 @@ export const MIN_UNSUMMARIZED = 8
 export const CHUNK_CAP = 40
 
 const COMPACTION_SYSTEM = [
-  '你是 Lot 的对话压缩器。把提供的主对话记录压缩成一段摘要，并抽出长期记忆。只输出 JSON，不要输出其他文字。',
+  '你是 Lot 的对话压缩器。把提供的这条对话的记录压缩成一段摘要，并抽出长期记忆。只输出 JSON，不要输出其他文字。',
   '规则：',
   '- 摘要保留对后续对话有用的信息：话题、结论、决定、悬而未决的要点。不超过 300 字。',
   '- facts 是长期成立的陈述：用户画像、喜好、约定。每条给 1-5 的重要度，5 最重要。',
@@ -24,19 +25,26 @@ const COMPACTION_SYSTEM = [
   'facts 和 events 没有可写的内容时给空数组。'
 ].join('\n')
 
+export type CompactionReason =
+  | 'model-not-configured'
+  | 'in-flight'
+  | 'busy'
+  | 'no-user-message'
+  | 'user-active'
+  | 'too-soon'
+  | 'too-few'
+  | 'call-failed'
+  | 'unparseable'
+
 export interface CompactionResult {
   ran: boolean
-  reason?:
-    | 'model-not-configured'
-    | 'in-flight'
-    | 'busy'
-    | 'no-user-message'
-    | 'user-active'
-    | 'too-soon'
-    | 'too-few'
-    | 'call-failed'
-    | 'unparseable'
+  reason?: CompactionReason
   detail?: string
+}
+
+/** 一次空闲检查里每个 Lot 各自的结果 */
+export interface LotCompactionResult extends CompactionResult {
+  lotId: string
 }
 
 export interface ParsedCompaction {
@@ -45,9 +53,9 @@ export interface ParsedCompaction {
   events: string[]
 }
 
-/** 主对话最后一条用户消息的时间。助手回复、任务进度、备忘通知不重置这个时钟。 */
-export function lastUserActivityAt(store: LotStore): number | null {
-  const messages = store.listMessages('default')
+/** 这个 Lot 最后一条用户消息的时间。助手回复、任务进度、备忘通知不重置这个时钟。 */
+export function lastUserActivityAt(store: LotStore, lotId: string): number | null {
+  const messages = store.listMessages(lotId)
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role === 'user' && messages[i].kind === 'text') return Date.parse(messages[i].created_at)
   }
@@ -104,17 +112,22 @@ export function parseCompactionResponse(raw: string): ParsedCompaction | null {
 type CallFn = (cfg: ModelConfig, messages: ChatMessage[]) => Promise<string>
 
 /**
- * 执行一次压缩：输入是上一段摘要加上最旧的最多 40 条未摘要文本。
+ * 对一个 Lot 执行一次压缩：输入是他的上一段摘要加上他的最旧最多 40 条未摘要文本。
  * 选定输入之后才出现的消息 id 更大，自然留在水位之外。
  * 任何一步失败都不改动存储，直接返回。
  */
-export async function runCompaction(store: LotStore, cfg: ModelConfig, call: CallFn = completeChat): Promise<CompactionResult> {
-  const unsummarized = store.listUnsummarizedTexts('default')
+export async function runCompaction(
+  store: LotStore,
+  cfg: ModelConfig,
+  lotId: string,
+  call: CallFn = completeChat
+): Promise<CompactionResult> {
+  const unsummarized = store.listUnsummarizedTexts(lotId)
   if (unsummarized.length < MIN_UNSUMMARIZED) return { ran: false, reason: 'too-few' }
   const chunk = unsummarized.slice(0, CHUNK_CAP)
   const throughMessageId = chunk[chunk.length - 1].id
 
-  const prev = store.getCompaction().summary
+  const prev = store.getLotCompaction(lotId).summary
   const parts: string[] = []
   if (prev) parts.push(`上一段摘要（把它的内容折进新摘要，不要原样照抄）：\n${prev}`)
   parts.push(
@@ -136,6 +149,7 @@ export async function runCompaction(store: LotStore, cfg: ModelConfig, call: Cal
   if (!parsed) return { ran: false, reason: 'unparseable' }
 
   store.applyCompaction({
+    lotId,
     summary: parsed.summary,
     throughMessageId,
     facts: parsed.facts,
@@ -146,30 +160,53 @@ export async function runCompaction(store: LotStore, cfg: ModelConfig, call: Cal
 
 let inFlight = false
 
+function allSkipped(lotIds: string[], reason: CompactionReason): LotCompactionResult[] {
+  return lotIds.map((lotId) => ({ lotId, ran: false, reason }))
+}
+
 /**
- * 空闲检查（主进程周期定时器和启动补做都走这里）：
- * 未配置模型、主对话正在回复、用户未离开满 30 分钟、距上次成功压缩不足 30 分钟、
- * 或未摘要文本不足 8 条时跳过。同一次空闲最多花一次模型调用。
+ * 空闲检查（主进程周期定时器和启动补做都走这里），逐个 Lot 检查：
+ * 未配置模型、正在回复、这个 Lot 没有用户消息、用户未离开满 30 分钟、
+ * 距这个 Lot 上次成功压缩不足 30 分钟、或他的未摘要文本不足 8 条时跳过。
+ * 同一时间至多一次压缩调用；每个 Lot 一次空闲最多花一次模型调用，
+ * 另一个 Lot 可以在同一个窗口里各自压缩。
  */
 export async function maybeCompactIdle(
   store: LotStore,
   cfg: ModelConfig | null,
   opts: { isBusy?: () => boolean; now?: number; call?: CallFn } = {}
-): Promise<CompactionResult> {
-  if (!cfg) return { ran: false, reason: 'model-not-configured' }
-  if (inFlight) return { ran: false, reason: 'in-flight' }
-  if (opts.isBusy?.()) return { ran: false, reason: 'busy' }
+): Promise<LotCompactionResult[]> {
+  const lotIds = store.listLots().map((lot) => lot.id)
+  if (!cfg) return allSkipped(lotIds, 'model-not-configured')
+  if (inFlight) return allSkipped(lotIds, 'in-flight')
+  if (opts.isBusy?.()) return allSkipped(lotIds, 'busy')
   const now = opts.now ?? Date.now()
-  const lastUser = lastUserActivityAt(store)
-  if (lastUser === null) return { ran: false, reason: 'no-user-message' }
-  if (now - lastUser < IDLE_MS) return { ran: false, reason: 'user-active' }
-  const lastRun = store.getCompaction().last_run_at
-  if (lastRun && now - Date.parse(lastRun) < MIN_COMPACT_GAP_MS) return { ran: false, reason: 'too-soon' }
-  if (store.listUnsummarizedTexts('default').length < MIN_UNSUMMARIZED) return { ran: false, reason: 'too-few' }
-  inFlight = true
-  try {
-    return await runCompaction(store, cfg, opts.call)
-  } finally {
-    inFlight = false
+  const results: LotCompactionResult[] = []
+  for (const lotId of lotIds) {
+    const lastUser = lastUserActivityAt(store, lotId)
+    if (lastUser === null) {
+      results.push({ lotId, ran: false, reason: 'no-user-message' })
+      continue
+    }
+    if (now - lastUser < IDLE_MS) {
+      results.push({ lotId, ran: false, reason: 'user-active' })
+      continue
+    }
+    const lastRun = store.getLotCompaction(lotId).last_run_at
+    if (lastRun && now - Date.parse(lastRun) < MIN_COMPACT_GAP_MS) {
+      results.push({ lotId, ran: false, reason: 'too-soon' })
+      continue
+    }
+    if (store.listUnsummarizedTexts(lotId).length < MIN_UNSUMMARIZED) {
+      results.push({ lotId, ran: false, reason: 'too-few' })
+      continue
+    }
+    inFlight = true
+    try {
+      results.push({ lotId, ...(await runCompaction(store, cfg, lotId, opts.call)) })
+    } finally {
+      inFlight = false
+    }
   }
+  return results
 }

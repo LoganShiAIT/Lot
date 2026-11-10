@@ -3,26 +3,19 @@ export const ROSTER_WIDTH = 212
 export const EMPTY_QUESTION = '想先讨论，还是直接做一件事？'
 export const EMPTY_NOTE = '说「帮我做」，这条对话仍然开着。'
 
-export const ROSTER_ACTIVE = new Set(['queued', 'running', 'needs_input', 'pending_check'])
-
 export interface TaskView {
   id: string
   title: string
   instruction: string
   cwd: string
   status: string
-  resident_bot_id?: string
+  conversation_id?: string
   progress?: string
   summary?: string
   error?: string
   pending_kind?: 'question' | 'approval'
   pending_prompt?: string
   updated_at: string
-}
-
-export interface ResidentView {
-  id: string
-  name: string
 }
 
 export interface MemoView {
@@ -33,19 +26,7 @@ export interface MemoView {
   created_at: string
 }
 
-export type Surface =
-  | { kind: 'conversation' }
-  | { kind: 'tasks' }
-  | { kind: 'task'; taskId: string }
-  | { kind: 'settings' }
-
-export interface RosterEntry {
-  key: string
-  name: string
-  kind: 'temporary' | 'resident'
-  taskId?: string
-  residentId?: string
-}
+export type Surface = { kind: 'conversation' } | { kind: 'settings' }
 
 export function asksToSeeMemos(text: string): boolean {
   if (/(记一下|记到|别忘了|提醒我|添加备忘|新建备忘|建一条备忘|完成这件备忘)/.test(text)) return false
@@ -66,25 +47,10 @@ export function nearestUnfinished(memos: MemoView[]): MemoView | null {
   return [...active].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
 }
 
-export function rosterEntries(tasks: TaskView[], residents: ResidentView[]): RosterEntry[] {
-  const temporary = tasks
-    .filter((task) => !task.resident_bot_id && ROSTER_ACTIVE.has(task.status))
-    .map((task) => ({
-      key: `task:${task.id}`,
-      name: task.title || '任务',
-      kind: 'temporary' as const,
-      taskId: task.id
-    }))
-  const residentRows = residents.map((bot) => ({
-    key: `resident:${bot.id}`,
-    name: bot.name,
-    kind: 'resident' as const,
-    residentId: bot.id
-  }))
-  return [...temporary, ...residentRows]
-}
-
-export function activeTaskForResident(tasks: TaskView[], residentId: string): TaskView | null {
-  const active = tasks.filter((task) => task.resident_bot_id === residentId && ROSTER_ACTIVE.has(task.status))
+/** 这个 Lot 还没结束的执行（queued/running/needs_input）。pending_check 不给停止控件。 */
+export function activeTaskForLot(tasks: TaskView[], lotId: string): TaskView | null {
+  const active = tasks.filter(
+    (task) => (task.conversation_id ?? 'default') === lotId && ['queued', 'running', 'needs_input'].includes(task.status)
+  )
   return active[active.length - 1] ?? null
 }

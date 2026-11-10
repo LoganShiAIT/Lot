@@ -19,24 +19,32 @@ async function main(): Promise<void> {
   store.saveSettings(real)
   const agent = new Agent(store)
   const emit = (): void => {}
-  const delegate = (): never => {
-    throw new Error('备忘流程不应触发委派')
+  const executor = {
+    start: (): never => {
+      throw new Error('备忘流程不应触发委派')
+    },
+    append: async (): Promise<void> => {
+      throw new Error('备忘流程不应触发追加')
+    },
+    reply: async (): Promise<void> => {
+      throw new Error('备忘流程不应触发回答')
+    }
   }
 
   // 1. 对话录入（含自然语言时间）
-  await agent.chat('记一下：后天上午 9 点去拿快递。', emit, delegate)
+  await agent.chat('记一下：后天上午 9 点去拿快递。', emit, executor)
   const memos1 = store.listMemos('active')
   const m1 = memos1.find((m) => m.content.includes('快递'))
   const dueOk = !!m1?.due_at && !Number.isNaN(Date.parse(m1.due_at)) && m1.due_at.includes('T')
   record('AC-11a', !!m1 && dueOk, `对话创建备忘成功${m1 ? `，到期=${m1.due_at}` : ''}`)
 
   // 2. 对话检索命中
-  await agent.chat('我备忘里关于快递的事是什么？', emit, delegate)
+  await agent.chat('我备忘里关于快递的事是什么？', emit, executor)
   const lastReply = store.listMessages().slice(-1)[0].content
   record('AC-11b', /快递/.test(lastReply), `对话检索命中（回复片段：${lastReply.slice(0, 60)}）`)
 
   // 3. 完成（工具路径）
-  await agent.chat(`我把拿快递这件事办完了，备忘 id 是 ${m1!.id}。`, emit, delegate)
+  await agent.chat(`我把拿快递这件事办完了，备忘 id 是 ${m1!.id}。`, emit, executor)
   const doneMemo = store.listMemos('done').find((m) => m.id === m1!.id)
   record('AC-11c', !!doneMemo, '对话完成备忘成功')
 

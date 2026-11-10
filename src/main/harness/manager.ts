@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { LotStore, Task } from '../store/store'
-import { resolveWorkdir } from './paths'
+import type { LotStore, Task, TaskQuestion } from '../store/store'
+import { ensureWorkspace, resolveWorkdir } from './paths'
 import { HarnessHost } from './host'
 
 export type TaskUpdateListener = (task: Task) => void
@@ -59,6 +59,12 @@ export class HarnessManager {
   async startTask(task: Task): Promise<void> {
     const cwd = resolveWorkdir(task.cwd)
     const stored = this.store.updateTask(task.id, { cwd }) ?? task
+    // workspace 必须在 session/create 之前建好；建不出来就不启动宿主会话
+    const workspace = ensureWorkspace(cwd)
+    if (!workspace.ok) {
+      this.fail(task.id, workspace.reason)
+      throw new Error(workspace.reason)
+    }
     try {
       await this.ensureHost()
       const created = await this.call<{ sessionId: string; agentPreset?: string }>('session/create', {
@@ -99,11 +105,18 @@ export class HarnessManager {
       this.note(task, '该任务没有执行会话，不能追加，也不会另建任务')
       throw new Error('该任务没有执行会话，不能追加，也不会另建任务')
     }
+    // 追加前 workspace 丢了就先补建；补建失败则这次原文不送出，原会话保留
+    const workspace = ensureWorkspace(resolveWorkdir(task.cwd))
+    if (!workspace.ok) {
+      this.note(task, workspace.reason)
+      throw new Error(workspace.reason)
+    }
     await this.ensureHost()
     const steerFirst = task.status === 'running' || task.status === 'needs_input'
-    let result = await this.prompt(task.session_id, steerFirst ? 'steer' : 'queue', text)
+    const body = this.store.appendPrompt(task, text)
+    let result = await this.prompt(task.session_id, steerFirst ? 'steer' : 'queue', body)
     if (!result.ok && /steer/i.test(`${result.error.code} ${result.error.message}`)) {
-      result = await this.prompt(task.session_id, 'queue', text)
+      result = await this.prompt(task.session_id, 'queue', body)
     }
     if (!result.ok) {
       const message = result.error.code === 'session-not-found' ? '执行会话已不在，不能追加，也不会另建任务' : result.error.message
@@ -139,6 +152,7 @@ export class HarnessManager {
     if (!this.following.has(task.session_id) && task.status !== 'running' && task.status !== 'needs_input') {
       const stopped = this.store.updateTask(taskId, { status: 'stopped' })
       if (stopped) this.emit(stopped)
+      this.say(task, '这次执行已停止。')
     }
   }
 
@@ -252,8 +266,13 @@ export class HarnessManager {
         return
       }
       if (waited.value.reason === 'input-required') {
+        const interaction = this.extractInteraction(await this.sessionEvents(sessionId))
+        if (interaction) {
+          this.awaitInput(taskId, task, interaction)
+          return
+        }
         await this.call('session/cancel', { sessionId }).catch(() => undefined)
-        this.fail(taskId, '执行宿主要求了 Lot 还不能在卡片上回答的交互，这次执行失败。')
+        this.fail(taskId, '执行宿主要求了这条对话还无法展示或回答的交互，这次执行失败。')
         return
       }
       const events = await this.sessionEvents(sessionId)
@@ -269,14 +288,81 @@ export class HarnessManager {
     }
   }
 
+  /** 从会话事件里找可展示的提问或审批：没有 rpc id 就无法送回回答，视为不可展示。 */
+  private extractInteraction(events: SessionEvent[]): {
+    kind: 'question' | 'approval'
+    prompt: string
+    rpcId: string
+    approvalId?: string
+    questions?: TaskQuestion[]
+  } | null {
+    for (const event of [...events].reverse()) {
+      const data = event.data ?? {}
+      const rpcId = typeof data.rpcId === 'string' ? data.rpcId : ''
+      const approvalId = typeof data.approvalId === 'string' ? data.approvalId : undefined
+      const questions: TaskQuestion[] = []
+      if (Array.isArray(data.questions)) {
+        for (const q of data.questions) {
+          const record = (q ?? {}) as { id?: unknown; question?: unknown; header?: unknown; options?: unknown }
+          const id = typeof record.id === 'string' ? record.id : ''
+          const question = typeof record.question === 'string' ? record.question : textOf(record)
+          if (!id || !question) continue
+          const options: { label: string }[] = []
+          if (Array.isArray(record.options)) {
+            for (const option of record.options as { label?: unknown }[]) {
+              if (typeof option?.label === 'string') options.push({ label: option.label })
+            }
+          }
+          questions.push({ id, question, header: typeof record.header === 'string' ? record.header : undefined, options: options.length > 0 ? options : undefined })
+        }
+      }
+      if (questions.length > 0) {
+        if (!rpcId) continue
+        const prompt = questions.map((q) => `${q.header ? `${q.header}：` : ''}${q.question}`).join('\n')
+        return { kind: 'question', prompt, rpcId, questions }
+      }
+      const prompt = textOf(data.message ?? data.prompt ?? data.text)
+      if (prompt && approvalId && rpcId) return { kind: 'approval', prompt, rpcId, approvalId }
+    }
+    return null
+  }
+
+  /** 主机的提问出现在所属 Lot 的对话里；回答从那条对话送回原会话。 */
+  private awaitInput(
+    taskId: string,
+    task: Task,
+    interaction: { kind: 'question' | 'approval'; prompt: string; rpcId: string; approvalId?: string; questions?: TaskQuestion[] }
+  ): void {
+    const updated = this.store.updateTask(taskId, {
+      status: 'needs_input',
+      pending_kind: interaction.kind,
+      pending_prompt: interaction.prompt.slice(0, 2000),
+      pending_rpc: interaction.rpcId,
+      pending_approval_id: interaction.approvalId,
+      pending_questions: interaction.questions
+    })
+    if (updated) this.emit(updated)
+    this.say(task, interaction.kind === 'approval' ? `需要你的批准：${interaction.prompt}` : interaction.prompt)
+  }
+
   private noteProgress(taskId: string, text: string): void {
     const next = text.slice(-PROGRESS_MAX)
     this.progressText.set(taskId, next)
     this.assistantText.set(taskId, next)
     const task = this.store.getTask(taskId)
     if (!task || terminal(task.status)) return
+    if (task.progress === next) return
     const updated = this.store.updateTask(taskId, { progress: next })
     if (updated) this.emit(updated)
+    // 进度是所属 Lot 对话里的普通消息；内容没变就不重复写
+    this.say(task, next.slice(0, SUMMARY_MAX))
+  }
+
+  /** 执行的变化由这个 Lot 在自己的对话里说出来，不再写任务卡片。 */
+  private say(task: Task, text: string): void {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    this.store.addMessage(task.conversation_id, 'assistant', trimmed.slice(0, SUMMARY_MAX))
   }
 
   private onTurnEnd(taskId: string, sessionId: string, data: Record<string, unknown> | undefined): void {
@@ -319,6 +405,11 @@ export class HarnessManager {
     })
     this.store.addTaskEvent(taskId, 'turn/end', { kind })
     if (updated) this.emit(updated)
+    // 终态写回所属 Lot 的对话：摘要、失败原因、主机确认的停止，或待核对的说明
+    if (status === 'completed' && summary) this.say(task, summary.slice(0, SUMMARY_MAX))
+    else if (status === 'failed') this.say(task, `执行失败：${error ?? '未知原因'}`)
+    else if (status === 'stopped') this.say(task, '这次执行已停止，宿主已确认中断。')
+    else if (status === 'pending_check') this.say(task, '执行在宿主侧中断，状态待核对；不会自动重放。')
   }
 
   private fail(taskId: string, message: string): void {
@@ -326,11 +417,13 @@ export class HarnessManager {
     if (!task || task.status === 'failed') return
     const updated = this.store.updateTask(taskId, { status: 'failed', error: message })
     if (updated) this.emit(updated)
+    this.say(task, `执行失败：${message}`)
   }
 
   private note(task: Task, message: string): void {
     const updated = this.store.updateTask(task.id, { error: message })
     if (updated) this.emit(updated)
+    this.say(task, message)
   }
 
   private markLost(message: string): void {
@@ -343,8 +436,10 @@ export class HarnessManager {
   }
 
   private markOne(taskId: string, message: string): void {
+    const task = this.store.getTask(taskId)
     const updated = this.store.updateTask(taskId, { status: 'pending_check', error: message })
     if (updated) this.emit(updated)
+    if (task && task.status !== 'pending_check') this.say(task, `${message} 已标记为待核对；不会自动重放。`)
   }
 
   private emit(task: Task): void {

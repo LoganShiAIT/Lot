@@ -1,7 +1,7 @@
 /* lot-theme.css — 浅色暖灰主题变量与通用基础样式
  * 来自 ZCode GLM 5.3 的主题稿，审阅后接入桌面。
  * 仓库适配只加了一处：现有主按钮类名是 .primary，与稿里的 .lot-primary 共用同一组规则。
- * 没有暗色方案。布局、气泡、任务和手机栏在 styles.css，只引用这里的变量。
+ * 没有暗色方案。布局、阅读列、任务和手机栏在 styles.css，只引用这里的变量。
  * 纯标准 CSS，无外部依赖。
  */
 
@@ -22,23 +22,23 @@
   --lot-text-disabled: #9aa5a3;     /* 禁用文字：独立弱化，不用正文色 */
   --lot-text-inverse: #ffffff;
 
-  /* 主色：蓝，唯一操作强调 */
-  --lot-primary: #1f5faf;           /* 操作面/边框；其上白字约 5.9:1 */
-  --lot-primary-hover: #174a8c;
-  --lot-primary-active: #113a6d;
-  --lot-primary-text: #1f5faf;      /* 文本用途的蓝：对 surface 约 5.9:1，达标 */
-  --lot-primary-text-hover: #174a8c;
-  --lot-primary-soft: #e6eefa;      /* 主色浅背景 */
-  --lot-primary-soft-hover: #d5e4f6;
-  --lot-primary-border: #b8cdea;
+  /* 主色：石板墨色，唯一操作强调。白字叠在上面约 5.8:1 */
+  --lot-primary: #586878;
+  --lot-primary-hover: #465666;
+  --lot-primary-active: #3a4856;
+  --lot-primary-text: #586878;
+  --lot-primary-text-hover: #465666;
+  --lot-primary-soft: #e7ebef;
+  --lot-primary-soft-hover: #d5dce3;
+  --lot-primary-border: #c4cad0;
   --lot-on-primary: #ffffff;
 
   /* 交互状态 */
   --lot-hover-overlay: rgba(36, 42, 44, 0.05);
-  --lot-selected: #e6eefa;          /* 选中背景 */
-  --lot-selected-border: #1f5faf;
-  --lot-focus-ring: #1f5faf;        /* focus-visible 焦点环 */
-  --lot-focus-ring-soft: rgba(31, 95, 175, 0.25);
+  --lot-selected: #e7ebef;
+  --lot-selected-border: #586878;
+  --lot-focus-ring: #586878;
+  --lot-focus-ring-soft: rgba(88, 104, 120, 0.28);
 
   /* 状态色：仅用于状态反馈（对 surface 均 ≥ 4.5:1） */
   --lot-danger: #b3261e;            /* 对 surface 约 6.6:1 */
@@ -175,7 +175,7 @@
   cursor: not-allowed;
 }
 
-/* 主操作按钮（蓝，唯一操作强调；白字约 5.9:1 达标）
+/* 主操作按钮：墨色底、白字。
    .primary 是现有界面的类名，和稿里的 .lot-primary 同一套。 */
 .lot-theme button.lot-primary,
 .lot-theme button.primary {
@@ -241,7 +241,7 @@
   cursor: not-allowed;
 }
 
-/* .texty：纯文字按钮/链接 — 文本蓝 #1f5faf，对比达标 */
+/* .texty：纯文字按钮/链接 — 墨色字，对比达标 */
 .lot-theme .texty,
 .texty {
   display: inline;

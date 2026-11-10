@@ -28,7 +28,7 @@ const EMPTY: RemoteStatus = {
   error: ''
 }
 
-export function PhonePanel({ onClose }: { onClose: () => void }) {
+export function PhonePanel({ onClose }: { onClose?: () => void }) {
   const [status, setStatus] = useState<RemoteStatus>(EMPTY)
   const [busy, setBusy] = useState(false)
 
@@ -67,7 +67,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <section className="phone-panel">
+    <section className="phone-panel" id="phone-settings">
       <div className="phone-copy">
         <div className="rail-kicker">手机控制</div>
         <h2>让 iPhone 看这台电脑上的 Lot</h2>
@@ -98,7 +98,7 @@ export function PhonePanel({ onClose }: { onClose: () => void }) {
         >
           更换证书并解除手机
         </button>
-        <button className="ghost" onClick={onClose}>收起</button>
+        {onClose && <button className="ghost" onClick={onClose}>收起</button>}
       </div>
       {status.pair && (
         <div className="pair-code">

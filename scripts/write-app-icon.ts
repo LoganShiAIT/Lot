@@ -1,9 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { markIconPng } from '../src/main/utils/icon'
+import { copyFileSync, mkdirSync, rmSync } from 'node:fs'
 
 mkdirSync('build', { recursive: true })
-writeFileSync('build/icon.png', markIconPng(1024))
+copyFileSync('src/main/assets/mark-primary.png', 'build/icon.png')
 
 const iconset = 'build/icon.iconset'
 rmSync(iconset, { recursive: true, force: true })

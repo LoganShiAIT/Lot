@@ -1,35 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
 import Shell from './Shell'
-import {
-  activeTaskForResident,
-  asksToSeeMemos,
-  memosWereRequested,
-  type ResidentView,
-  type Surface,
-  type TaskView
-} from './shellState'
+import { asksToSeeMemos, memosWereRequested, type Surface, type TaskView } from './shellState'
 import { SubmitDraft } from '../../shared/submit-draft'
-import { MemoRail } from './MemoRail'
 import { PhonePanel } from './PhonePanel'
-import { TaskStrip } from './TaskStrip'
-import type { Memo, Msg } from './types'
+import type { LotView, Memo, Msg } from './types'
+
+function visibleHistory(list: Msg[]): Msg[] {
+  // 旧数据里的任务卡片不再显示；其余用户/助手消息原样保留
+  return list.filter((message) => (message.role === 'user' || message.role === 'assistant') && message.kind !== 'task-card')
+}
 
 export default function App() {
+  const [lots, setLots] = useState<LotView[]>([])
+  const [openLotId, setOpenLotId] = useState('default')
   const [messages, setMessages] = useState<Msg[]>([])
   const [tasks, setTasks] = useState<Record<string, TaskView>>({})
-  const [residents, setResidents] = useState<ResidentView[]>([])
   const [memos, setMemos] = useState<Memo[]>([])
   const [memoRequested, setMemoRequested] = useState(false)
   const [memoExpanded, setMemoExpanded] = useState(false)
-  const [railOpen, setRailOpen] = useState(true)
-  const [showPhone, setShowPhone] = useState(false)
-  const [memoFocus, setMemoFocus] = useState(0)
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [toolLine, setToolLine] = useState('')
   const [modelName, setModelName] = useState('')
   const [needsKey, setNeedsKey] = useState(false)
   const [surface, setSurface] = useState<Surface>({ kind: 'conversation' })
+  const [createOpen, setCreateOpen] = useState(false)
   const [dataWarning, setDataWarning] = useState('')
   const [pendingMemoId, setPendingMemoId] = useState<string | null>(null)
   const chatDraft = useRef(new SubmitDraft())
@@ -37,8 +32,9 @@ export default function App() {
 
   useEffect(() => {
     if (!window.lot) return
-    void window.lot.getHistory().then((history) => {
-      const visible = history.filter((message) => message.role === 'user' || message.role === 'assistant')
+    void window.lot.listLots().then((list) => setLots(list))
+    void window.lot.getHistory('default').then((history) => {
+      const visible = visibleHistory(history)
       setMessages(visible)
       setMemoRequested(memosWereRequested(visible))
     })
@@ -48,7 +44,6 @@ export default function App() {
       setTasks(map)
     })
     void window.lot.listMemos().then(setMemos)
-    void window.lot.listBots().then(setResidents)
     void window.lot.getAppInfo().then((info) => setDataWarning(info.dataWarning ?? ''))
     void window.lot.getSettings().then((settings) => {
       const ready = Boolean(settings.model?.baseUrl && settings.model.model && settings.model.apiKey)
@@ -58,9 +53,18 @@ export default function App() {
     })
   }, [])
 
+  const openLot = (lotId: string): void => {
+    setOpenLotId(lotId)
+    setCreateOpen(false)
+    setSurface({ kind: 'conversation' })
+    if (!window.lot) return
+    void window.lot.getHistory(lotId).then((history) => setMessages(visibleHistory(history)))
+  }
+
   useEffect(() => {
     if (!window.lot) return
-    const offDelta = window.lot.onDelta((delta) => {
+    const offDelta = window.lot.onDelta((lotId, delta) => {
+      if (lotId !== openLotId) return
       setToolLine('')
       setMessages((prev) => {
         const next = [...prev]
@@ -68,30 +72,28 @@ export default function App() {
         if (last && last.role === 'assistant' && last.kind === 'text' && !last.done) {
           next[next.length - 1] = { ...last, content: last.content + delta }
         } else {
-          next.push({ role: 'assistant', content: delta, kind: 'text', done: false })
+          next.push({ conversation_id: lotId, role: 'assistant', content: delta, kind: 'text', done: false })
         }
         return next
       })
     })
     const offTool = window.lot.onTool((ev) => {
+      if (ev.lotId && ev.lotId !== openLotId) return
       if (ev.phase === 'start') setToolLine(`调用 ${ev.name} ${ev.args ?? ''}`.slice(0, 160))
       else setToolLine('')
     })
     const offTask = window.lot.onTaskUpdate((task) => {
       setTasks((prev) => ({ ...prev, [task.id]: task }))
-      setMessages((prev) => {
-        if (prev.some((message) => message.task_id === task.id)) return prev
-        const card: Msg = { role: 'assistant', content: task.id, kind: 'task-card', task_id: task.id }
-        const next = [...prev]
-        const last = next[next.length - 1]
-        if (last && last.role === 'assistant' && last.kind === 'text' && !last.done) next.splice(next.length - 1, 0, card)
-        else next.push(card)
-        return next
+      // 任务状态变了，所属 Lot 的对话里也多了一条普通消息；打开着他就读一次
+      void window.lot?.getHistory(task.conversation_id ?? 'default').then((history) => {
+        if ((task.conversation_id ?? 'default') === openLotId) setMessages(visibleHistory(history))
       })
     })
     const offMemo = window.lot.onMemoUpdate((list) => setMemos(list))
-    const offBots = window.lot.onBotUpdate((list) => setResidents(list))
+    const offLots = window.lot.onLotsUpdate((list) => setLots(list))
     const offUser = window.lot.onUser((message) => {
+      const lotId = message.conversation_id ?? 'default'
+      if (lotId !== openLotId) return
       setMessages((prev) =>
         prev.some((item) => item.id === message.id) ? prev : [...prev, { ...message, kind: 'text', done: true }]
       )
@@ -111,17 +113,19 @@ export default function App() {
       setToolLine('')
       setMessages((prev) => prev.map((m) => (m.role === 'assistant' && m.kind === 'text' ? { ...m, done: true } : m)))
     })
-    const offError = window.lot.onError((msg) => {
+    const offError = window.lot.onError((lotId, msg) => {
       settleChat('failure')
-      setMessages((prev) => [...prev, { role: 'assistant', content: `[错误] ${msg}`, kind: 'text', done: true }])
+      if (lotId !== openLotId) return
+      setMessages((prev) => [...prev, { conversation_id: lotId, role: 'assistant', content: `[错误] ${msg}`, kind: 'text', done: true }])
     })
     const offUi = window.lot.onUiOpen((target) => {
-      if (target === 'settings') setSurface({ kind: 'settings' })
-      if (target === 'phone') setShowPhone(true)
-      if (target === 'memo') {
-        setRailOpen(true)
-        setMemoFocus((n) => n + 1)
+      if (target === 'settings' || target === 'phone') {
+        setSurface({ kind: 'settings' })
+        if (target === 'phone') {
+          requestAnimationFrame(() => document.getElementById('phone-settings')?.scrollIntoView({ block: 'start' }))
+        }
       }
+      if (target.startsWith('lot:')) openLot(target.slice('lot:'.length))
     })
     return () => {
       offUser()
@@ -129,12 +133,12 @@ export default function App() {
       offTool()
       offTask()
       offMemo()
-      offBots()
+      offLots()
       offDone()
       offError()
       offUi()
     }
-  }, [])
+  }, [openLotId])
 
   const taskList = Object.values(tasks)
   const send = (): void => {
@@ -142,23 +146,28 @@ export default function App() {
     const snap = chatDraft.current.begin(() => crypto.randomUUID())
     chatRequest.current = snap.id
     setStreaming(true)
+    setCreateOpen(false)
     setSurface({ kind: 'conversation' })
     if (asksToSeeMemos(snap.text.trim())) setMemoRequested(true)
-    window.lot.sendChat(snap.text.trim(), snap.memoId ?? undefined, snap.clientKey)
+    window.lot.sendChat(snap.text.trim(), openLotId, snap.memoId ?? undefined, snap.clientKey)
   }
 
-  const stageMemo = (memo: Memo): void => {
-    chatDraft.current.setFields(memo.content)
-    chatDraft.current.setMemoId(memo.id)
-    setInput(chatDraft.current.getText())
-    setPendingMemoId(chatDraft.current.getMemoId())
+  const createLot = async (name: string, background: string): Promise<{ ok: boolean; detail?: string }> => {
+    if (!window.lot) return { ok: false, detail: '未连接' }
+    const result = await window.lot.createLot(name, background)
+    if (result.ok && result.lot) {
+      setCreateOpen(false)
+      openLot(result.lot.id)
+    }
+    return result
   }
 
   return (
     <Shell
+      lots={lots}
+      openLotId={openLotId}
       messages={messages}
       tasks={taskList}
-      residents={residents}
       memos={memos}
       memoRequested={memoRequested}
       memoExpanded={memoExpanded}
@@ -167,17 +176,9 @@ export default function App() {
       streaming={streaming}
       toolLine={toolLine}
       surface={surface}
+      createOpen={createOpen}
       needsKey={needsKey}
       dataWarning={dataWarning}
-      phone={showPhone ? <PhonePanel onClose={() => setShowPhone(false)} /> : undefined}
-      onTogglePhone={() => setShowPhone((value) => !value)}
-      rail={
-        railOpen ? (
-          <MemoRail memos={memos} focusToken={memoFocus} onCollapse={() => setRailOpen(false)} onStage={stageMemo} />
-        ) : undefined
-      }
-      onToggleRail={() => setRailOpen((value) => !value)}
-      taskStrip={<TaskStrip tasks={taskList} />}
       composerHint={
         pendingMemoId ? (
           <div className="stage-hint">
@@ -205,13 +206,12 @@ export default function App() {
       }
       onInput={setInput}
       onSend={send}
-      onOpenPrimary={() => setSurface({ kind: 'conversation' })}
-      onOpenTasks={() => setSurface({ kind: 'tasks' })}
-      onOpenSettings={() => setSurface({ kind: 'settings' })}
-      onOpenTask={(taskId) => setSurface({ kind: 'task', taskId })}
-      onOpenResident={(residentId) => {
-        const active = activeTaskForResident(taskList, residentId)
-        setSurface(active ? { kind: 'task', taskId: active.id } : { kind: 'conversation' })
+      onOpenLot={openLot}
+      onToggleCreate={() => setCreateOpen((value) => !value)}
+      onCreateLot={createLot}
+      onOpenSettings={() => {
+        setCreateOpen(false)
+        setSurface({ kind: 'settings' })
       }}
       onToggleMemo={() => setMemoExpanded((value) => !value)}
       onAddMemo={(content, due) => {
@@ -220,9 +220,7 @@ export default function App() {
       onCompleteMemo={(id) => {
         void window.lot?.completeMemo(id)
       }}
-      onAppend={(taskId, text) => window.lot?.appendTask(taskId, text) ?? Promise.resolve({ ok: false, detail: '未连接' })}
       onStop={(taskId) => window.lot?.stopTask(taskId) ?? Promise.resolve({ ok: false, detail: '未连接' })}
-      onReply={(taskId, text) => window.lot?.replyTask(taskId, text) ?? Promise.resolve({ ok: false, detail: '未连接' })}
     />
   )
 }
@@ -309,6 +307,7 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (mo
         </button>
         <button type="button" className="ghost" onClick={onClose}>取消</button>
       </div>
+      <PhonePanel />
     </div>
   )
 }

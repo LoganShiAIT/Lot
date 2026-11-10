@@ -4,14 +4,26 @@ export interface Task {
   instruction: string
   cwd: string
   status: string
+  conversation_id?: string
   progress?: string
   summary?: string
   error?: string
+  pending_kind?: 'question' | 'approval'
+  pending_prompt?: string
   updated_at: string
+}
+
+/** 名册上的一行：一个 Lot。 */
+export interface LotView {
+  id: string
+  name: string
+  background: string
+  created_at?: string
 }
 
 export interface Msg {
   id?: number
+  conversation_id?: string
   role: 'user' | 'assistant'
   content: string
   kind: 'text' | 'task-card'
@@ -64,23 +76,22 @@ export interface AppInfo {
 }
 
 export interface LotApi {
-  getHistory: () => Promise<Msg[]>
-  sendChat: (text: string, memoId?: string, clientKey?: string) => void
+  getHistory: (lotId?: string) => Promise<Msg[]>
+  sendChat: (text: string, lotId?: string, memoId?: string, clientKey?: string) => void
   onUser: (cb: (message: Msg) => void) => () => void
-  onDelta: (cb: (delta: string) => void) => () => void
-  onTool: (cb: (ev: { phase: string; name: string; args?: string; output?: string; ok?: boolean }) => void) => () => void
+  onDelta: (cb: (lotId: string, delta: string) => void) => () => void
+  onTool: (cb: (ev: { phase: string; name: string; args?: string; output?: string; ok?: boolean; lotId?: string }) => void) => () => void
   onDone: (cb: () => void) => () => void
-  onError: (cb: (msg: string) => void) => () => void
+  onError: (cb: (lotId: string, msg: string) => void) => () => void
   getSettings: () => Promise<{ model: { baseUrl: string; model: string; apiKey?: string } | null; codex?: { cwd?: string }; harness?: { command?: string; cwd?: string }; remote?: RemoteStatus }>
   saveSettings: (settings: unknown) => Promise<boolean>
   isModelConfigured: () => Promise<boolean>
   listTasks: () => Promise<Task[]>
   onTaskUpdate: (cb: (task: Task) => void) => () => void
-  appendTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
   stopTask: (taskId: string) => Promise<{ ok: boolean; detail?: string }>
-  replyTask: (taskId: string, text: string) => Promise<{ ok: boolean; detail?: string }>
-  listBots: () => Promise<{ id: string; name: string }[]>
-  onBotUpdate: (cb: (bots: { id: string; name: string }[]) => void) => () => void
+  listLots: () => Promise<LotView[]>
+  onLotsUpdate: (cb: (lots: LotView[]) => void) => () => void
+  createLot: (name: string, background: string) => Promise<{ ok: boolean; detail?: string; lot?: LotView }>
   listMemos: () => Promise<Memo[]>
   addMemo: (content: string, dueAt?: string, clientKey?: string) => Promise<unknown>
   updateMemo: (id: string, patch: { content?: string; dueAt?: string | null; baseRevision?: number }) => Promise<{ ok: boolean; conflict?: boolean; detail?: string; memo?: Memo }>

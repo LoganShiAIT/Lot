@@ -12,8 +12,9 @@
     "pack:mac:x64": "npm run build && node scripts/pack-mac.mjs --arch=x64",
     "dist:mac": "tsx scripts/write-app-icon.ts && electron-vite build && electron-builder --mac dmg",
     "preview": "electron-vite preview",
+    "dev:browser": "vite --config vite.browser.config.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/shared/draft-state.test.ts src/shared/submit-draft.test.ts src/main/store/store.test.ts src/main/platform.test.ts src/main/agent/intent.test.ts src/main/agent/handoff.test.ts src/main/remote/controlServer.test.ts src/main/remote/tlsMaterial.test.ts src/main/remote/pairLink.test.ts src/main/remote/pairAdmission.test.ts src/main/iosProject.test.ts src/main/packIgnore.test.ts",
+    "test": "tsx --test src/shared/draft-state.test.ts src/shared/submit-draft.test.ts src/main/store/store.test.ts src/main/platform.test.ts src/main/agent/intent.test.ts src/main/agent/handoff.test.ts src/main/harness/paths.test.ts src/main/harness/manager.test.ts src/main/remote/controlServer.test.ts src/main/remote/tlsMaterial.test.ts src/main/remote/pairLink.test.ts src/main/remote/pairAdmission.test.ts src/main/iosProject.test.ts src/main/packIgnore.test.ts",
     "verify:harness": "tsx scripts/verify-harness.ts",
     "verify:shell": "tsx scripts/verify-lot-shell.tsx",
     "verify:compaction": "tsx scripts/verify-compaction.ts"

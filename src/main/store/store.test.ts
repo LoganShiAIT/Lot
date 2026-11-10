@@ -227,3 +227,187 @@ test('备忘完成可以撤销，设备摘要不含令牌哈希', () => {
   assert.equal(store.revokeDevice(device.id), true)
   assert.equal(store.findDeviceByHash('deadbeef'), null)
 })
+
+// ---- each-lot-a-person：一个 Lot 一份记录 ----
+
+function oldShapeDir(): string {
+  return mkdtempSync(join(tmpdir(), 'lot-lots-'))
+}
+
+test('旧形状数据打开后，主对话变成第一个 Lot，消息和记忆水位都接过来', () => {
+  const dir = oldShapeDir()
+  writeFileSync(
+    join(dir, 'lot-data.json'),
+    JSON.stringify({
+      conversations: [{ id: 'default', title: '主对话', created_at: '2026-11-01T00:00:00.000Z', updated_at: '2026-11-01T00:00:00.000Z' }],
+      messages: [
+        { id: 1, conversation_id: 'default', role: 'user', content: '旧消息还在', kind: 'text', created_at: '2026-11-01T00:00:00.000Z' },
+        { id: 2, conversation_id: 'default', role: 'assistant', content: '在', kind: 'text', created_at: '2026-11-01T00:01:00.000Z' }
+      ],
+      memory: { facts: [{ id: 'f1', kind: 'fact', text: '用户口味清淡', importance: 4, created_at: '2026-11-01T00:00:00.000Z' }], events: [] },
+      compaction: { summary: '旧的摘要', watermark: 1, last_run_at: '2026-11-02T00:00:00.000Z' },
+      residents: [],
+      settings: { model: null }
+    })
+  )
+  const store = new LotStore(dir)
+  const lots = store.listLots()
+  assert.equal(lots.length, 1)
+  assert.equal(lots[0]?.id, 'default')
+  assert.equal(lots[0]?.name, 'Lot')
+  assert.equal(lots[0]?.background, '')
+  assert.equal(store.listMessages('default').some((m) => m.content === '旧消息还在'), true)
+  assert.equal(store.getLotMemory('default').facts[0]?.text, '用户口味清淡')
+  assert.equal(store.getLotCompaction('default').summary, '旧的摘要')
+  assert.equal(store.getLotCompaction('default').watermark, 1)
+  assert.equal(store.listUnsummarizedTexts('default').length, 1)
+})
+
+test('旧的 resident 收成 Lot：沿用 id 名字记忆，任务改指向他，对话为空', () => {
+  const dir = oldShapeDir()
+  writeFileSync(
+    join(dir, 'lot-data.json'),
+    JSON.stringify({
+      messages: [{ id: 1, conversation_id: 'default', role: 'user', content: '主对话一句话', kind: 'text', created_at: '2026-11-01T00:00:00.000Z' }],
+      residents: [
+        {
+          id: 'bot-proof',
+          name: '校对',
+          created_at: '2026-11-01T00:00:00.000Z',
+          memory: { facts: [{ id: 'f', kind: 'fact', text: '校对只改标点', importance: 5, created_at: '2026-11-01T00:00:00.000Z' }], events: [] }
+        }
+      ],
+      tasks: [
+        {
+          id: 'task-1',
+          conversation_id: 'default',
+          kind: 'harness',
+          title: '交给校对的事',
+          instruction: '把标点改对',
+          cwd: '/tmp',
+          status: 'running',
+          resident_bot_id: 'bot-proof',
+          created_at: '2026-11-01T00:00:00.000Z',
+          updated_at: '2026-11-01T00:00:00.000Z'
+        }
+      ],
+      settings: { model: null }
+    })
+  )
+  const store = new LotStore(dir)
+  const lots = store.listLots()
+  assert.equal(lots.length, 2)
+  const proof = store.getLot('bot-proof')
+  assert.equal(proof?.name, '校对')
+  assert.equal(proof?.background, '')
+  assert.equal(proof?.memory.facts[0]?.text, '校对只改标点')
+  assert.deepEqual(store.listMessages('bot-proof'), [])
+  // 任务仍在，不重放会话，归属改到这个 Lot
+  const task = store.getTask('task-1')
+  assert.equal(task?.status, 'running')
+  assert.equal(task?.conversation_id, 'bot-proof')
+  // 主对话消息不动
+  assert.equal(store.listMessages('default').length, 1)
+})
+
+test('创建 Lot 必须有名字和非空段落，成功后他有自己的空对话', () => {
+  const store = tempStore()
+  assert.throws(() => store.createLot('  ', '有段落'), /名字不能为空/)
+  assert.throws(() => store.createLot('新助手', '   '), /背景段落不能为空/)
+  const created = store.createLot('园丁', '负责阳台的植物，每周浇两次水。')
+  assert.equal(created.name, '园丁')
+  assert.equal(created.background, '负责阳台的植物，每周浇两次水。')
+  assert.deepEqual(store.listMessages(created.id), [])
+  assert.equal(store.getLotMemory(created.id).facts.length, 0)
+  assert.equal(store.getLotCompaction(created.id).summary, null)
+  // 段落只存在他身上；第一个 Lot 没有背景
+  assert.equal(store.getLot('default')?.background, '')
+  assert.equal(store.listLots().length, 2)
+})
+
+test('写回时第一个 Lot 的记忆和水位同步到旧字段，旧读取路径仍能打开主对话', () => {
+  const dir = oldShapeDir()
+  const store = new LotStore(dir)
+  store.addMessage('default', 'user', '主对话的一句话')
+  store.createLot('整理助手', '整理下载文件夹的助手。')
+  store.addMessage('default', 'assistant', '收到')
+  const through = store.listMessages('default')[1]!
+  store.applyCompaction({
+    lotId: 'default',
+    summary: '主对话的摘要',
+    throughMessageId: through.id,
+    facts: [{ text: '用户在整理下载文件夹', importance: 3 }],
+    events: []
+  })
+  // 只认识旧字段的读取路径：messages 数组、全局 memory 和 compaction
+  const raw = JSON.parse(readFileSync(join(dir, 'lot-data.json'), 'utf-8')) as {
+    messages: { conversation_id: string; content: string }[]
+    memory: { facts: { text: string }[] }
+    compaction: { summary: string | null; watermark: number | null }
+    residents: unknown[]
+  }
+  assert.equal(raw.messages.some((m) => m.conversation_id === 'default' && m.content === '主对话的一句话'), true)
+  assert.equal(raw.memory.facts.some((f) => f.text === '用户在整理下载文件夹'), true)
+  assert.equal(raw.compaction.summary, '主对话的摘要')
+  assert.equal(raw.compaction.watermark, through.id)
+  assert.deepEqual(raw.residents, [])
+  // 再开一次：Lot 和旧字段一致
+  const reopened = new LotStore(dir)
+  assert.equal(reopened.listLots().length, 2)
+  assert.equal(reopened.getLotMemory('default').facts[0]?.text, '用户在整理下载文件夹')
+  assert.equal(reopened.listMessages('default').some((m) => m.content === '主对话的一句话'), true)
+})
+
+test('执行正文：三行项目说明在用户原句前面，事实、事件和创建背景不进入', () => {
+  const store = tempStore()
+  const lot = store.createLot('研究员', '创建时给的背景段落：这个 Lot 负责长期研究。')
+  store.applyCompaction({
+    lotId: lot.id,
+    summary: '这个 Lot 的摘要',
+    throughMessageId: 1,
+    facts: [{ text: '事实一：用户偏好中文回复', importance: 5 }],
+    events: ['上个月用户去京都出差，聊过清水寺']
+  })
+  const project = '/tmp/lot-exec-project'
+  const task = store.createTask({
+    conversation_id: lot.id,
+    kind: 'harness',
+    title: '改 README',
+    instruction: '帮我把 README 改好',
+    cwd: project
+  })
+  // 新建正文的形状：三行说明 + 空行 + 用户原句
+  assert.equal(
+    store.executionPrompt(task),
+    `项目目录：${project}\n可以阅读这个项目目录里的文件。\n` +
+      `要保存的文件只写在 ${project}/workspace 里，项目目录里的其他文件只读。\n\n帮我把 README 改好`
+  )
+  // 任务上保存的指令仍是用户原句
+  assert.equal(store.getTask(task.id)?.instruction, '帮我把 README 改好')
+  // Lot 的事实、事件、创建背景都找不到
+  const body = store.executionPrompt(task)
+  assert.equal(
+    [body.includes('事实一'), body.includes('京都'), body.includes('背景段落'), body.includes('摘要')].some(Boolean),
+    false
+  )
+})
+
+test('追加正文共用三行说明：写了别的绝对路径也不换项目，任务 cwd 不变', () => {
+  const store = tempStore()
+  const project = '/tmp/lot-original-project'
+  const other = '/tmp/lot-other-project'
+  const task = store.createTask({
+    conversation_id: 'default',
+    kind: 'harness',
+    title: '改文档',
+    instruction: '改一下文档',
+    cwd: project,
+    status: 'running',
+    session_id: 'session-1'
+  })
+  const appended = store.appendPrompt(task, `顺便改 ${other} 里的文档`)
+  assert.ok(appended.startsWith(`项目目录：${project}\n可以阅读这个项目目录里的文件。\n`))
+  assert.ok(appended.endsWith(`顺便改 ${other} 里的文档`))
+  assert.equal(appended.includes(`项目目录：${other}`), false)
+  assert.equal(store.getTask(task.id)?.cwd, project)
+})
