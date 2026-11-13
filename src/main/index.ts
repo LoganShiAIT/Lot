@@ -12,6 +12,12 @@ import { lanIPv4, pairHostForDisplay, quitWhenLastWindowCloses, remoteBindHost, 
 import { buildPairLink, explainPhoneTarget } from './remote/pairLink'
 import QRCode from 'qrcode'
 import { ControlServer, statusAfterLocalStop } from './remote/controlServer'
+import { acceptInbound, publishExecutionResult, type QqRunChat } from './qq/ingress'
+import { NapCatClient } from './qq/napcat'
+import { OfficialGateway, exchangeOfficialToken, postOfficialMessage } from './qq/official'
+import { parseOfficial } from './qq/parse'
+import { nodeSocket } from './qq/socket'
+import type { QqSenders } from './qq/egress'
 import { formatFingerprint } from './remote/tlsMaterial'
 
 if (process.env.LOT_USER_DATA) {
@@ -299,7 +305,7 @@ function lotExecutor(): TaskExecutor {
 
 function runChat(
   text: string,
-  opts: { lotId: string; allowDelegate: boolean; source: 'desktop' | 'phone'; memoId?: string; clientKey?: string }
+  opts: { lotId: string; allowDelegate: boolean; source: 'desktop' | 'phone' | 'qq'; memoId?: string; clientKey?: string }
 ): Promise<void> {
   return (async () => {
     try {
@@ -326,6 +332,59 @@ function runChat(
 /** 空闲压缩检查：每个 Lot 各自看空闲时钟和水位，够长才做一次压缩，其余情况静默跳过。 */
 function compactTick(): void {
   void maybeCompactIdle(store, agent.getModelConfig(), { isBusy: () => agent.isBusy() })
+}
+
+let officialQq: OfficialGateway | null = null
+let napcatQq: NapCatClient | null = null
+
+function qqSenders(): QqSenders {
+  return {
+    official: { send: (session, text) => { void officialQq?.send(session, text) } },
+    napcat: { send: (session, text) => { napcatQq?.send(session, text) } }
+  }
+}
+
+const qqChat: QqRunChat = (text, opts) => runChat(text, opts)
+
+function stopQq(): void {
+  officialQq?.stop()
+  napcatQq?.stop()
+  officialQq = null
+  napcatQq = null
+}
+
+/** 官方默认连出网关；NapCat 仅在打开且地址为回环时作为客户端连接。不监听新端口。 */
+function startQq(): void {
+  stopQq()
+  officialQq = new OfficialGateway({
+    settings: () => {
+      const qq = store.getSettings().qq
+      return { enabled: qq.enabled, appId: qq.official.appId, appSecret: qq.official.appSecret }
+    },
+    exchange: exchangeOfficialToken,
+    open: nodeSocket,
+    post: postOfficialMessage,
+    onEvent: (payload) => {
+      const parsed = parseOfficial(payload)
+      if (!parsed) return
+      officialQq?.noteInbound(parsed.session, parsed.messageId)
+      void acceptInbound(store, parsed, qqChat, qqSenders())
+    }
+  })
+  napcatQq = new NapCatClient({
+    settings: () => {
+      const qq = store.getSettings().qq
+      return { enabled: qq.enabled, napcat: qq.napcat }
+    },
+    open: nodeSocket,
+    onEvent: (inbound) => {
+      void acceptInbound(store, inbound, qqChat, qqSenders())
+    }
+  })
+  const qq = store.getSettings().qq
+  if (!qq.enabled) return
+  void officialQq.start()
+  if (qq.napcat.enabled) napcatQq.start()
 }
 
 function registerIpc(): void {
@@ -357,6 +416,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('settings:save', (_e, patch: Partial<Settings>) => {
     store.saveSettings(mergeSettings(store.getSettings(), patch ?? {}))
+    startQq()
     return true
   })
   ipcMain.handle('remote:status', () => presentRemote())
@@ -438,6 +498,9 @@ app.whenReady().then(async () => {
     send('task:update', task)
     notifyTask(task)
   })
+  harness.onAssistantLine((task, text, messageId) => {
+    publishExecutionResult(store, task.id, text, qqSenders(), messageId)
+  })
   // W-08/AC-08：重启后上次运行中的任务标待核对，不虚构终态，也不自动重放；
   // 各自在所属 Lot 的对话里说明
   const resumed = store.markInterruptedOnStartup()
@@ -454,6 +517,7 @@ app.whenReady().then(async () => {
   registerIpc()
   installMacMenu()
   await applyRemote()
+  startQq()
   createWindow()
   createTray()
   if (process.platform === 'darwin') app.dock?.setIcon(loadAppIcon(primaryIcon))
@@ -475,6 +539,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  stopQq()
   void control?.stop()
   harness?.stopNow()
 })

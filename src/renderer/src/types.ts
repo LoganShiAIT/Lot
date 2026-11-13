@@ -28,7 +28,7 @@ export interface Msg {
   content: string
   kind: 'text' | 'task-card'
   task_id?: string
-  source?: 'desktop' | 'phone'
+  source?: 'desktop' | 'phone' | 'qq'
   memo_id?: string
   done?: boolean
 }
@@ -75,6 +75,24 @@ export interface AppInfo {
   dataWarning?: string
 }
 
+export interface QqFormState {
+  enabled: boolean
+  appId: string
+  appSecret: string
+  napcatEnabled: boolean
+  napcatUrl: string
+  napcatToken: string
+  allow: { adapter: 'official' | 'napcat'; kind: 'user' | 'group'; id: string }[]
+  bindings: { adapter: 'official' | 'napcat'; kind: 'user' | 'group'; id: string; lotId: string }[]
+  stored?: {
+    enabled: boolean
+    official: { appId: string; appSecret: string }
+    napcat: { enabled: boolean; url: string; accessToken: string }
+    allow: { adapter: 'official' | 'napcat'; kind: 'user' | 'group'; id: string }[]
+    bindings: { adapter: 'official' | 'napcat'; kind: 'user' | 'group'; id: string; lotId: string }[]
+  }
+}
+
 export interface LotApi {
   getHistory: (lotId?: string) => Promise<Msg[]>
   sendChat: (text: string, lotId?: string, memoId?: string, clientKey?: string) => void
@@ -83,7 +101,7 @@ export interface LotApi {
   onTool: (cb: (ev: { phase: string; name: string; args?: string; output?: string; ok?: boolean; lotId?: string }) => void) => () => void
   onDone: (cb: () => void) => () => void
   onError: (cb: (lotId: string, msg: string) => void) => () => void
-  getSettings: () => Promise<{ model: { baseUrl: string; model: string; apiKey?: string } | null; codex?: { cwd?: string }; harness?: { command?: string; cwd?: string }; remote?: RemoteStatus }>
+  getSettings: () => Promise<{ model: { baseUrl: string; model: string; apiKey?: string } | null; codex?: { cwd?: string }; harness?: { command?: string; cwd?: string }; remote?: RemoteStatus; qq?: QqFormState['stored'] }>
   saveSettings: (settings: unknown) => Promise<boolean>
   isModelConfigured: () => Promise<boolean>
   listTasks: () => Promise<Task[]>

@@ -3,7 +3,7 @@ import Shell from './Shell'
 import { type Surface, type TaskView } from './shellState'
 import { SubmitDraft } from '../../shared/submit-draft'
 import { PhonePanel } from './PhonePanel'
-import type { LotView, Memo, Msg } from './types'
+import type { LotView, Memo, Msg, QqFormState } from './types'
 
 function visibleHistory(list: Msg[]): Msg[] {
   // 旧数据里的任务卡片不再显示；其余用户/助手消息原样保留
@@ -172,6 +172,7 @@ export default function App() {
       dataWarning={dataWarning}
       settings={
         <SettingsPanel
+          lots={lots}
           onClose={() => setSurface({ kind: 'conversation' })}
           onSaved={(name) => {
             setModelName(name)
@@ -202,16 +203,17 @@ const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; model: 
   openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.2', hint: '模型名' }
 }
 
-function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (modelName: string) => void }) {
+function SettingsPanel({ lots, onClose, onSaved }: { lots: LotView[]; onClose: () => void; onSaved: (modelName: string) => void }) {
   const [provider, setProvider] = useState('deepseek')
   const [baseUrl, setBaseUrl] = useState(PROVIDER_PRESETS.deepseek.baseUrl)
   const [model, setModel] = useState(PROVIDER_PRESETS.deepseek.model)
   const [apiKey, setApiKey] = useState('')
   const [harnessCommand, setHarnessCommand] = useState('')
+  const [qq, setQq] = useState<QqFormState>(emptyQqForm())
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (!window.lot) return
+    if (typeof window === 'undefined' || !window.lot) return
     void window.lot.getSettings().then((settings) => {
       if (settings.model) {
         setBaseUrl(settings.model.baseUrl)
@@ -221,6 +223,7 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (mo
         setProvider(matched ? matched[0] : 'custom')
       }
       setHarnessCommand(settings.harness?.command ?? '')
+      if (settings.qq) setQq(qqFormFromSettings(settings.qq))
     })
   }, [])
 
@@ -238,7 +241,8 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (mo
     setSaving(true)
     await window.lot.saveSettings({
       model: { baseUrl, model, apiKey },
-      harness: { command: harnessCommand.trim() }
+      harness: { command: harnessCommand.trim() },
+      qq: qqFormToSettings(qq)
     })
     setSaving(false)
     onSaved(model)
@@ -271,6 +275,7 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (mo
         <label>执行宿主命令</label>
         <input value={harnessCommand} onChange={(event) => setHarnessCommand(event.target.value)} placeholder="/绝对路径/dsh" />
       </div>
+      <QqSettingsFields value={qq} lots={lots} onChange={setQq} />
       <div className="settings-actions">
         <button type="button" className="send" onClick={() => void save()} disabled={saving || !baseUrl || !model || !apiKey}>
           {saving ? '保存中…' : '保存'}
@@ -278,6 +283,125 @@ function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: (mo
         <button type="button" className="ghost" onClick={onClose}>取消</button>
       </div>
       <PhonePanel />
+    </div>
+  )
+}
+
+export function emptyQqForm(): QqFormState {
+  return {
+    enabled: false,
+    appId: '',
+    appSecret: '',
+    napcatEnabled: false,
+    napcatUrl: '',
+    napcatToken: '',
+    allow: [],
+    bindings: []
+  }
+}
+
+export function qqFormFromSettings(qq: NonNullable<QqFormState['stored']>): QqFormState {
+  return {
+    enabled: qq.enabled,
+    appId: qq.official.appId,
+    appSecret: qq.official.appSecret ? '********' : '',
+    napcatEnabled: qq.napcat.enabled,
+    napcatUrl: qq.napcat.url,
+    napcatToken: qq.napcat.accessToken ? '********' : '',
+    allow: qq.allow,
+    bindings: qq.bindings
+  }
+}
+
+export function qqFormToSettings(form: QqFormState): NonNullable<QqFormState['stored']> {
+  return {
+    enabled: form.enabled,
+    official: { appId: form.appId, appSecret: form.appSecret },
+    napcat: { enabled: form.napcatEnabled, url: form.napcatUrl, accessToken: form.napcatToken },
+    allow: form.allow,
+    bindings: form.bindings
+  }
+}
+
+export function QqSettingsFields({
+  value,
+  lots,
+  onChange
+}: {
+  value: QqFormState
+  lots: { id: string; name: string }[]
+  onChange: (next: QqFormState) => void
+}) {
+  const [draftAdapter, setDraftAdapter] = useState<QqFormState['allow'][number]['adapter']>('official')
+  const [draftKind, setDraftKind] = useState<QqFormState['allow'][number]['kind']>('user')
+  const [draftId, setDraftId] = useState('')
+
+  const addAllow = (): void => {
+    const id = draftId.trim()
+    if (!id) return
+    onChange({ ...value, allow: [...value.allow, { adapter: draftAdapter, kind: draftKind, id }] })
+    setDraftId('')
+  }
+
+  return (
+    <div className="field" data-qq-settings="true">
+      <label>
+        <input type="checkbox" checked={value.enabled} onChange={(event) => onChange({ ...value, enabled: event.target.checked })} />
+        QQ
+      </label>
+      <label>官方 AppID</label>
+      <input value={value.appId} onChange={(event) => onChange({ ...value, appId: event.target.value })} autoComplete="off" />
+      <label>官方 AppSecret</label>
+      <input type="password" value={value.appSecret} onChange={(event) => onChange({ ...value, appSecret: event.target.value })} placeholder="********" autoComplete="off" />
+      <label>
+        <input type="checkbox" checked={value.napcatEnabled} onChange={(event) => onChange({ ...value, napcatEnabled: event.target.checked })} />
+        NapCat
+      </label>
+      <p className="task-feedback">NapCat 不是官方客户端，账号可能被封，只应使用专用小号。</p>
+      <label>NapCat 地址</label>
+      <input value={value.napcatUrl} onChange={(event) => onChange({ ...value, napcatUrl: event.target.value })} placeholder="ws://127.0.0.1:3001" autoComplete="off" />
+      <label>NapCat 访问令牌</label>
+      <input type="password" value={value.napcatToken} onChange={(event) => onChange({ ...value, napcatToken: event.target.value })} placeholder="********" autoComplete="off" />
+      <label>白名单</label>
+      <div className="settings-actions">
+        <select value={draftAdapter} onChange={(event) => setDraftAdapter(event.target.value as QqFormState['allow'][number]['adapter'])}>
+          <option value="official">官方</option>
+          <option value="napcat">NapCat</option>
+        </select>
+        <select value={draftKind} onChange={(event) => setDraftKind(event.target.value as QqFormState['allow'][number]['kind'])}>
+          <option value="user">用户</option>
+          <option value="group">群</option>
+        </select>
+        <input value={draftId} onChange={(event) => setDraftId(event.target.value)} placeholder="标识" />
+        <button type="button" className="ghost" onClick={addAllow}>加入</button>
+      </div>
+      {value.allow.map((item, index) => (
+        <div key={`${item.adapter}-${item.kind}-${item.id}-${index}`}>
+          <span>{item.adapter} {item.kind} {item.id}</span>
+          <button type="button" className="ghost" onClick={() => onChange({ ...value, allow: value.allow.filter((_, at) => at !== index) })}>移除</button>
+        </div>
+      ))}
+      <label>会话绑定</label>
+      {value.allow.map((item, index) => {
+        const binding = value.bindings.find((row) => row.adapter === item.adapter && row.kind === item.kind && row.id === item.id)
+        return (
+          <div key={`bind-${item.adapter}-${item.kind}-${item.id}-${index}`}>
+            <span>{item.adapter} {item.kind} {item.id}</span>
+            <select
+              value={binding?.lotId ?? 'default'}
+              onChange={(event) => {
+                const lotId = event.target.value
+                const rest = value.bindings.filter((row) => !(row.adapter === item.adapter && row.kind === item.kind && row.id === item.id))
+                onChange({ ...value, bindings: [...rest, { ...item, lotId }] })
+              }}
+            >
+              {lots.map((lot) => (
+                <option key={lot.id} value={lot.id}>{lot.name}</option>
+              ))}
+            </select>
+          </div>
+        )
+      })}
     </div>
   )
 }
