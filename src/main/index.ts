@@ -367,6 +367,7 @@ function startQq(): void {
     onEvent: (payload) => {
       const parsed = parseOfficial(payload)
       if (!parsed) return
+      officialQq?.noteInbound(parsed.session, parsed.messageId)
       void acceptInbound(store, parsed, qqChat, qqSenders())
     }
   })

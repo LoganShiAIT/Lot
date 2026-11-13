@@ -5,27 +5,33 @@ export interface QqSocket {
   connect(url: string): void
   send(data: string): void
   close(): void
+  onOpen(cb: () => void): void
   onMessage(cb: (data: string) => void): void
-  onClose(cb: () => void): void
+  onClose(cb: (code?: number) => void): void
 }
 
 export function nodeSocket(): QqSocket {
   let socket: WebSocket | null = null
+  let onOpen: () => void = () => undefined
   let onMessage: (data: string) => void = () => undefined
-  let onClose: () => void = () => undefined
+  let onClose: (code?: number) => void = () => undefined
   return {
-    connect(url: string) {
+    connect(url) {
       socket = new WebSocket(url)
+      socket.addEventListener('open', () => onOpen())
       socket.addEventListener('message', (event) => {
         if (typeof event.data === 'string') onMessage(event.data)
       })
-      socket.addEventListener('close', () => onClose())
+      socket.addEventListener('close', (event) => onClose(event.code))
     },
-    send(data: string) {
+    send(data) {
       socket?.send(data)
     },
     close() {
       socket?.close()
+    },
+    onOpen(cb) {
+      onOpen = cb
     },
     onMessage(cb) {
       onMessage = cb

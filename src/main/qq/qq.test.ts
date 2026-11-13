@@ -100,7 +100,8 @@ test('NapCat 只接受 127.0.0.1 和 localhost，局域网地址不连接', () =
 interface FakeSocket extends QqSocket {
   url: string
   sent: string[]
-  fireClose(): void
+  fireOpen(): void
+  fireClose(code?: number): void
   feed(data: string): void
 }
 
@@ -109,7 +110,8 @@ function fakeSockets(): { open: () => QqSocket; opened: FakeSocket[] } {
   return {
     opened,
     open() {
-      let onClose = (): void => undefined
+      let onOpen = (): void => undefined
+      let onClose = (_code?: number): void => undefined
       let onMessage = (_data: string): void => undefined
       const sock: FakeSocket = {
         url: '',
@@ -117,9 +119,11 @@ function fakeSockets(): { open: () => QqSocket; opened: FakeSocket[] } {
         connect(url: string) { this.url = url },
         send(data: string) { this.sent.push(data) },
         close() {},
+        onOpen(cb: () => void) { onOpen = cb },
         onMessage(cb: (data: string) => void) { onMessage = cb },
-        onClose(cb: () => void) { onClose = cb },
-        fireClose() { onClose() },
+        onClose(cb: (code?: number) => void) { onClose = cb },
+        fireOpen() { onOpen() },
+        fireClose(code?: number) { onClose(code) },
         feed(data: string) { onMessage(data) }
       }
       opened.push(sock)
@@ -128,31 +132,143 @@ function fakeSockets(): { open: () => QqSocket; opened: FakeSocket[] } {
   }
 }
 
-test('官方网关向外连接，不监听，断线后再次连接', async () => {
+function sentFrames(socket: FakeSocket | undefined): Array<Record<string, unknown>> {
+  return (socket?.sent ?? []).flatMap((frame) => {
+    try {
+      return [JSON.parse(frame) as Record<string, unknown>]
+    } catch {
+      return []
+    }
+  })
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** 和 official.ts 里的令牌刷新余量保持一致。 */
+const TOKEN_LEAD = 60_000
+
+test('官方网关 hello 后 Identify，READY 后转发事件并按间隔发心跳，日志不含 token', async (t) => {
   const sockets = fakeSockets()
+  const logs: string[] = []
+  const events: unknown[] = []
+  const gateway = new OfficialGateway({
+    settings: () => ({ enabled: true, appId: 'app-1', appSecret: 'official-secret' }),
+    exchange: async () => ({ token: 'token-1', url: 'wss://gateway.example.test/websocket', expiresInMs: 3_600_000 }),
+    open: () => sockets.open(),
+    onEvent: (payload) => events.push(payload),
+    log: (line) => logs.push(line),
+    reconnectDelayMs: 1
+  })
+  t.after(() => gateway.stop())
+  await gateway.start()
+  const sock = sockets.opened[0]!
+  assert.equal(sock.url.startsWith('wss://'), true)
+  assert.equal('listen' in sock, false)
+  assert.equal(sock.sent.length, 0, 'hello 之前不发送任何帧')
+  sock.fireOpen()
+  sock.feed(JSON.stringify({ op: 10, d: { heartbeat_interval: 10 } }))
+  const identify = sentFrames(sock).find((frame) => frame.op === 2)
+  assert.ok(identify, '发出 Identify')
+  const d = identify?.d as Record<string, unknown>
+  assert.equal(d.token, 'QQBot token-1')
+  assert.equal(d.intents, 1 << 25)
+  sock.feed(JSON.stringify({ op: 0, s: 5, t: 'READY', d: { session_id: 'sess-1' } }))
+  assert.ok(logs.some((line) => line.includes('ready') && line.includes('sess-1')))
+  sock.feed(JSON.stringify({ op: 0, s: 6, t: 'C2C_MESSAGE_CREATE', d: { id: 'o1', content: '你好', author: { user_openid: '10001' } } }))
+  assert.equal(events.length, 1)
+  await sleep(40)
+  const beats = sentFrames(sock).filter((frame) => frame.op === 1)
+  assert.ok(beats.length >= 2, '按 heartbeat_interval 发心跳')
+  assert.equal((beats.at(-1)?.d as number | null), 6, '心跳带最后 seq')
+  sock.feed(JSON.stringify({ op: 11 }))
+  assert.ok(logs.some((line) => line.includes('op 11')))
+  assert.equal(logs.some((line) => line.includes('token-1')), false, '日志绝不出现 token')
+})
+
+test('断线和 op 9 之后自动重连，有 session 用 Resume，不可恢复则重新 Identify', async (t) => {
+  const sockets = fakeSockets()
+  const logs: string[] = []
   let exchanges = 0
   const gateway = new OfficialGateway({
     settings: () => ({ enabled: true, appId: 'app-1', appSecret: 'official-secret' }),
-    exchange: async (appId, appSecret) => {
+    exchange: async () => {
       exchanges += 1
-      assert.equal(appId, 'app-1')
-      assert.equal(appSecret, 'official-secret')
-      return { token: 'token-1', url: 'wss://gateway.example.test/websocket' }
+      return { token: 'token-1', url: 'wss://gateway.example.test/websocket', expiresInMs: 3_600_000 }
     },
     open: () => sockets.open(),
-    onEvent: () => undefined
+    onEvent: () => undefined,
+    log: (line) => logs.push(line),
+    reconnectDelayMs: 1
   })
+  t.after(() => gateway.stop())
   await gateway.start()
-  assert.equal(sockets.opened.length, 1)
-  assert.equal(sockets.opened[0]?.url.startsWith('wss://'), true)
-  assert.equal('listen' in sockets.opened[0]!, false)
-  assert.equal(sockets.opened[0]?.sent.some((frame) => frame.includes('QQBot token-1')), true)
-  sockets.opened[0]?.fireClose()
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(sockets.opened.length, 2)
-  assert.equal(sockets.opened[1]?.url.startsWith('wss://'), true)
-  assert.equal('listen' in sockets.opened[1]!, false)
-  assert.equal(exchanges, 2)
+  sockets.opened[0]?.feed(JSON.stringify({ op: 10, d: { heartbeat_interval: 600_000 } }))
+  sockets.opened[0]?.feed(JSON.stringify({ op: 0, s: 3, t: 'READY', d: { session_id: 'sess-1' } }))
+  sockets.opened[0]?.fireClose(4000)
+  assert.ok(logs.some((line) => line.includes('code=4000')), '关闭日志带 close code')
+  await sleep(5)
+  assert.equal(exchanges, 2, '重连前重新换令牌')
+  const second = sockets.opened[1]!
+  second.feed(JSON.stringify({ op: 10, d: { heartbeat_interval: 600_000 } }))
+  const resume = sentFrames(second).find((frame) => frame.op === 6)
+  assert.ok(resume, '有 session 时发出 Resume')
+  const rd = resume?.d as Record<string, unknown>
+  assert.equal(rd.session_id, 'sess-1')
+  assert.equal(rd.seq, 3)
+  // 不可恢复的 invalid session：清掉 session，重新 Identify
+  second.feed(JSON.stringify({ op: 9, d: false }))
+  await sleep(5)
+  const third = sockets.opened[2]!
+  third.feed(JSON.stringify({ op: 10, d: { heartbeat_interval: 600_000 } }))
+  assert.equal(sentFrames(third).some((frame) => frame.op === 2), true, 'op 9 不可恢复后重新 Identify')
+  assert.equal(sentFrames(third).some((frame) => frame.op === 6), false)
+  // op 7 要求重连：带着 session 走 Resume
+  third.feed(JSON.stringify({ op: 0, s: 9, t: 'READY', d: { session_id: 'sess-2' } }))
+  third.feed(JSON.stringify({ op: 7, d: null }))
+  await sleep(5)
+  const fourth = sockets.opened[3]!
+  fourth.feed(JSON.stringify({ op: 10, d: { heartbeat_interval: 600_000 } }))
+  const resume4 = sentFrames(fourth).find((frame) => frame.op === 6)
+  assert.equal((resume4?.d as Record<string, unknown>).session_id, 'sess-2')
+  assert.equal(logs.some((line) => line.includes('token-1')), false)
+})
+
+test('被动回复带入站 msg_id 且 msg_seq 递增，令牌在过期前 60 秒刷新', async (t) => {
+  const sockets = fakeSockets()
+  const logs: string[] = []
+  const posted: Array<{ msgId?: string; msgSeq?: number }> = []
+  let exchanges = 0
+  const gateway = new OfficialGateway({
+    settings: () => ({ enabled: true, appId: 'app-1', appSecret: 'official-secret' }),
+    exchange: async () => {
+      exchanges += 1
+      // 过期前 60 秒刷新：60_000 + 40 毫秒之后到期，40 毫秒后就该刷新
+      return { token: `token-${exchanges}`, url: 'wss://gateway.example.test/websocket', expiresInMs: TOKEN_LEAD + 40 }
+    },
+    open: () => sockets.open(),
+    onEvent: () => undefined,
+    post: async (input) => { posted.push({ msgId: input.msgId, msgSeq: input.msgSeq }) },
+    log: (line) => logs.push(line),
+    reconnectDelayMs: 1
+  })
+  t.after(() => gateway.stop())
+  await gateway.start()
+  const user: QqSession = { adapter: 'official', kind: 'user', id: '10001' }
+  gateway.noteInbound(user, 'm1')
+  await gateway.send(user, '第一条')
+  await gateway.send(user, '第二条')
+  await gateway.send({ adapter: 'official', kind: 'group', id: 'g1' }, '没有入站记录')
+  assert.deepEqual(posted, [
+    { msgId: 'm1', msgSeq: 1 },
+    { msgId: 'm1', msgSeq: 2 },
+    { msgId: undefined, msgSeq: undefined }
+  ])
+  await sleep(90)
+  assert.ok(exchanges >= 2, '令牌在过期前刷新')
+  assert.ok(logs.some((line) => line.includes('access_token 已刷新')))
+  assert.equal(logs.some((line) => line.includes('token-2')), false)
 })
 
 test('NapCat 不启动子进程，非回环不连接，登录号已知时未 @ 的群消息丢掉', () => {

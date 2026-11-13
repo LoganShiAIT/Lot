@@ -19,7 +19,11 @@ export type QqRunChat = (text: string, opts: QqChatOptions) => Promise<void>
  */
 export async function acceptInbound(store: LotStore, event: InboundEvent, runChat: QqRunChat, senders: QqSenders): Promise<boolean> {
   const settings = store.getSettings().qq
-  if (!isAllowed(event, settings.allow)) return false
+  if (!isAllowed(event, settings.allow)) {
+    // 不在 allow 列表的发送者只打 info 级日志，方便拿 openid 自己加白名单。不含任何密钥。
+    console.info(`[qq] 未放行的发送者 adapter=${event.adapter} kind=${event.session.kind} id=${event.session.id}`)
+    return false
+  }
   const lotId = resolveLotId(event.session, settings.bindings)
   const clientKey = qqClientKey(event.adapter, event.messageId)
   const beforeMessages = new Set(store.listMessages(lotId).map((item) => item.id))
