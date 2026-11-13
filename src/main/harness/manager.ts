@@ -30,6 +30,7 @@ function textOf(value: unknown): string {
 export class HarnessManager {
   private host = new HarnessHost()
   private listeners: TaskUpdateListener[] = []
+  private assistantLine: ((task: Task, text: string, messageId: number) => void) | null = null
   private starting: Promise<void> | null = null
   private ready = false
   private sessionToTask = new Map<string, string>()
@@ -358,11 +359,17 @@ export class HarnessManager {
     this.say(task, next.slice(0, SUMMARY_MAX))
   }
 
+  /** QQ 出线在执行结果写回所属 Lot 之后送出。没有登记的任务不会被送出。 */
+  onAssistantLine(cb: (task: Task, text: string, messageId: number) => void): void {
+    this.assistantLine = cb
+  }
+
   /** 执行的变化由这个 Lot 在自己的对话里说出来，不再写任务卡片。 */
   private say(task: Task, text: string): void {
     const trimmed = text.trim()
     if (!trimmed) return
-    this.store.addMessage(task.conversation_id, 'assistant', trimmed.slice(0, SUMMARY_MAX))
+    const message = this.store.addMessage(task.conversation_id, 'assistant', trimmed.slice(0, SUMMARY_MAX))
+    this.assistantLine?.(task, message.content, message.id)
   }
 
   private onTurnEnd(taskId: string, sessionId: string, data: Record<string, unknown> | undefined): void {

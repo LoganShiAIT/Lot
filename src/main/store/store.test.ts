@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { defaultQq } from '../qq/settings'
 import { LotStore, MemoConflict, mergeSettings, type Settings } from './store'
 
 function tempStore(): LotStore {
@@ -61,7 +62,8 @@ test('读取设置返回副本，掩码不会写回密钥', () => {
 test('只保存模型时保留远程开关，掩码密钥沿用旧值', () => {
   const prev: Settings = {
     model: { baseUrl: 'https://example.test/v1', model: 'm', apiKey: 'sk-real' },
-    remote: { enabled: true, allowLan: false, port: 47321, allowPhoneChat: true, allowPhoneDelegate: false }
+    remote: { enabled: true, allowLan: false, port: 47321, allowPhoneChat: true, allowPhoneDelegate: false },
+    qq: defaultQq()
   }
   const next = mergeSettings(prev, { model: { baseUrl: 'https://example.test/v1', model: 'm2', apiKey: '********' } })
   assert.equal(next.model?.apiKey, 'sk-real')
@@ -410,4 +412,80 @@ test('追加正文共用三行说明：写了别的绝对路径也不换项目�
   assert.ok(appended.endsWith(`顺便改 ${other} 里的文档`))
   assert.equal(appended.includes(`项目目录：${other}`), false)
   assert.equal(store.getTask(task.id)?.cwd, project)
+})
+
+test('缺省 QQ 通道关闭，保存后密钥落在 settings，占位符不覆盖，手机配对不变', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lot-qq-settings-'))
+  writeFileSync(join(dir, 'lot-data.json'), JSON.stringify({ messages: [], settings: { model: null } }))
+  const store = new LotStore(dir)
+  const fresh = store.getSettings().qq
+  assert.equal(fresh.enabled, false)
+  assert.equal(fresh.napcat.enabled, false)
+  assert.deepEqual(fresh.allow, [])
+  assert.deepEqual(fresh.bindings, [])
+  assert.equal(fresh.official.appSecret, '')
+  const phone = store.getSettings().remote
+  store.saveSettings({
+    ...store.getSettings(),
+    qq: {
+      ...fresh,
+      enabled: true,
+      official: { appId: 'app-1', appSecret: 'official-secret' },
+      napcat: { enabled: false, url: 'ws://127.0.0.1:3001', accessToken: 'napcat-token' }
+    }
+  })
+  assert.equal(store.getSettings().qq.official.appSecret, 'official-secret')
+  assert.equal(store.getSettings().qq.napcat.accessToken, 'napcat-token')
+  assert.deepEqual(store.getSettings().remote, phone)
+  const masked = mergeSettings(store.getSettings(), {
+    qq: {
+      ...store.getSettings().qq,
+      official: { appId: 'app-1', appSecret: '********' },
+      napcat: { enabled: false, url: 'ws://127.0.0.1:3001', accessToken: '********' }
+    }
+  })
+  assert.equal(masked.qq?.official.appSecret, 'official-secret')
+  assert.equal(masked.qq?.napcat.accessToken, 'napcat-token')
+  assert.equal(masked.remote?.enabled, phone?.enabled)
+  assert.equal(masked.remote?.allowPhoneChat, phone?.allowPhoneChat)
+  store.saveSettings(masked)
+  const raw = readFileSync(join(dir, 'lot-data.json'), 'utf8')
+  assert.equal(raw.includes('official-secret'), true)
+  assert.equal(raw.includes('napcat-token'), true)
+  assert.equal(raw.includes('********'), false)
+})
+
+test('出线记录能按 clientKey 和任务 id 取回，且不进任务对象和消息正文', () => {
+  const store = tempStore()
+  const secret = 'qq-app-secret-should-stay-out'
+  const sessionId = 'openid-session-9'
+  store.saveSettings({
+    ...store.getSettings(),
+    qq: {
+      ...store.getSettings().qq,
+      official: { appId: 'app-1', appSecret: secret }
+    }
+  })
+  store.addMessage('default', 'user', '你好')
+  const task = store.createTask({
+    conversation_id: 'default',
+    kind: 'harness',
+    title: '买菜',
+    instruction: '帮我看看买菜',
+    cwd: '/tmp'
+  })
+  store.rememberQqReturn({
+    clientKey: 'qq:official:m1',
+    taskId: task.id,
+    adapter: 'official',
+    session: { adapter: 'official', kind: 'user', id: sessionId }
+  })
+  const byKey = store.qqReturnByClientKey('qq:official:m1')
+  const byTask = store.qqReturnByTask(task.id)
+  assert.equal(byKey?.session.id, sessionId)
+  assert.deepEqual(byKey, byTask)
+  const taskJson = JSON.stringify(store.getTask(task.id))
+  assert.equal(taskJson.includes(sessionId), false)
+  assert.equal(taskJson.includes(secret), false)
+  assert.equal(store.listMessages('default').some((item) => item.content.includes(sessionId) || item.content.includes(secret)), false)
 })

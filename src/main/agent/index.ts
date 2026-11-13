@@ -54,7 +54,7 @@ export interface TaskExecutor {
 }
 
 export type AgentEvent =
-  | { type: 'user'; message: { id: number; conversation_id: string; role: 'user'; content: string; source?: 'desktop' | 'phone'; memo_id?: string } }
+  | { type: 'user'; message: { id: number; conversation_id: string; role: 'user'; content: string; source?: 'desktop' | 'phone' | 'qq'; memo_id?: string } }
   | { type: 'delta'; lotId: string; text: string }
   | { type: 'tool_start'; lotId: string; name: string; args: string }
   | { type: 'tool_result'; lotId: string; name: string; ok: boolean; output: string }
@@ -66,7 +66,7 @@ export interface AgentOptions {
 export interface ChatOptions {
   lotId?: string
   allowDelegate?: boolean
-  source?: 'desktop' | 'phone'
+  source?: 'desktop' | 'phone' | 'qq'
   memoId?: string
   clientKey?: string
 }

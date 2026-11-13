@@ -164,7 +164,7 @@ const QR_PLACEHOLDER =
 
 const snapshotRemote = (): RemoteStatus => ({ ...remote, pair: remote.pair ? { ...remote.pair } : null, devices: [...remote.devices], certificateIps: [...remote.certificateIps] })
 
-const userChannel = channel<{ id?: number; conversation_id?: string; role: 'user'; content: string; source?: 'desktop' | 'phone'; memo_id?: string }>()
+const userChannel = channel<{ id?: number; conversation_id?: string; role: 'user'; content: string; source?: 'desktop' | 'phone' | 'qq'; memo_id?: string }>()
 const deltaChannel = channel<{ lotId: string; text: string }>()
 const toolChannel = channel<{ phase: string; name: string; args?: string; output?: string; ok?: boolean; lotId?: string }>()
 const doneChannel = channel<void>()

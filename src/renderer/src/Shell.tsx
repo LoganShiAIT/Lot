@@ -13,7 +13,7 @@ export interface ChatMessage {
   content: string
   kind: 'text' | 'task-card'
   task_id?: string
-  source?: 'desktop' | 'phone'
+  source?: 'desktop' | 'phone' | 'qq'
   memo_id?: string
   done?: boolean
 }

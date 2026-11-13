@@ -567,3 +567,31 @@ test('已配对设备不受匿名次数限制，写失败的配对不消耗配�
     await server.stop()
   }
 })
+
+test('绑到 default 的 QQ 正文从现有对话回放，AppSecret 不出现', async () => {
+  const { store, server } = boot()
+  const appSecret = 'qq-app-secret-SHOULD-NOT-LEAK'
+  store.saveSettings({
+    ...store.getSettings(),
+    qq: {
+      ...store.getSettings().qq,
+      official: { appId: 'app-1', appSecret }
+    }
+  })
+  store.addMessage('default', 'user', '从 QQ 来的一句', { source: 'qq' })
+  store.addMessage('default', 'assistant', '回到 QQ 的一句')
+  await server.start()
+  try {
+    const issued = server.issuePairCode()
+    const paired = await call(server, '/v1/pair', { method: 'POST', body: { code: issued.code, deviceName: '测试手机' } })
+    const token = String(paired.json?.token)
+    const convo = await call(server, '/v1/conversation', { token })
+    assert.equal(convo.status, 200)
+    assert.equal(convo.text.includes('从 QQ 来的一句'), true)
+    assert.equal(convo.text.includes('"source":"qq"'), true)
+    assert.equal(convo.text.includes(appSecret), false)
+    assert.equal(convo.text.includes('/v1/pair'), false)
+  } finally {
+    await server.stop()
+  }
+})

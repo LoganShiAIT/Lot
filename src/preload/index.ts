@@ -48,8 +48,8 @@ const api = {
     ipcRenderer.invoke('memo:add', content, dueAt, clientKey),
   updateMemo: (id: string, patch: { content?: string; dueAt?: string | null; baseRevision?: number }): Promise<{ ok: boolean; conflict?: boolean; detail?: string }> =>
     ipcRenderer.invoke('memo:update', id, patch),
-  onUser: (cb: (message: { id?: number; conversation_id?: string; role: 'user'; content: string; source?: 'desktop' | 'phone'; memo_id?: string }) => void): (() => void) => {
-    const listener = (_e: unknown, message: { id?: number; conversation_id?: string; role: 'user'; content: string; source?: 'desktop' | 'phone'; memo_id?: string }) => cb(message)
+  onUser: (cb: (message: { id?: number; conversation_id?: string; role: 'user'; content: string; source?: 'desktop' | 'phone' | 'qq'; memo_id?: string }) => void): (() => void) => {
+    const listener = (_e: unknown, message: { id?: number; conversation_id?: string; role: 'user'; content: string; source?: 'desktop' | 'phone' | 'qq'; memo_id?: string }) => cb(message)
     ipcRenderer.on('chat:user', listener)
     return () => ipcRenderer.removeListener('chat:user', listener)
   },

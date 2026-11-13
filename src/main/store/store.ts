@@ -11,6 +11,9 @@ import {
   type BotMemory
 } from '../agent/memory'
 import { workspaceDir } from '../harness/paths'
+import { mergeQq, normalizeQq } from '../qq/settings'
+import { sanitizeBindings } from '../qq/rules'
+import type { QqReturn, QqSession, QqSettings } from '../qq/types'
 
 export type TaskStatus = 'queued' | 'running' | 'needs_input' | 'completed' | 'failed' | 'stopped' | 'pending_check'
 
@@ -22,7 +25,7 @@ export interface Message {
   kind: 'text' | 'task-card'
   task_id?: string
   tool_name?: string
-  source?: 'desktop' | 'phone'
+  source?: 'desktop' | 'phone' | 'qq'
   memo_id?: string
   client_key?: string
   created_at: string
@@ -95,6 +98,8 @@ export interface Settings {
   codex?: { cwd?: string }
   remote?: RemoteSettings
   harness?: { command?: string; cwd?: string }
+  /** 缺省视为通道关闭。normalizeSettings 总会补上。 */
+  qq?: QqSettings
 }
 
 /** 空闲压缩状态（idle-context-compaction）。旧数据文件缺这张表时视为尚未压缩。 */
@@ -146,6 +151,8 @@ interface DbShape {
   /** 旧文件里的常驻 Bot。读取时收成 Lot；写回时恒为空数组，仅供旧版本阅读。 */
   residents: ResidentBot[]
   settings: Settings
+  /** QQ 出线地址。按 clientKey 或任务 id 查找，不放进消息和 Task。 */
+  qqReturns: QqReturn[]
   lots: LotRecord[]
   /** 旧字段。写回时始终同步为第一个 Lot 的压缩水位和记忆，让旧构建还能打开主对话。 */
   compaction: CompactionState
@@ -172,7 +179,7 @@ export function clampPort(port: number | undefined): number {
 }
 
 /** 补齐远程开关。手机发起执行必须同时允许手机发消息。 */
-export function normalizeSettings(input?: Partial<Settings> | null): Settings {
+export function normalizeSettings(input?: Partial<Settings> | null): Settings & { qq: QqSettings } {
   const remote: RemoteSettings = { ...defaultRemote(), ...input?.remote }
   remote.port = clampPort(remote.port)
   if (!remote.allowPhoneChat) remote.allowPhoneDelegate = false
@@ -182,7 +189,8 @@ export function normalizeSettings(input?: Partial<Settings> | null): Settings {
     model: input?.model ? { ...input.model } : null,
     codex: input?.codex ? { ...input.codex } : undefined,
     remote,
-    harness
+    harness,
+    qq: normalizeQq(input?.qq)
   }
 }
 
@@ -199,7 +207,8 @@ export function mergeSettings(prev: Settings, patch: Partial<Settings>): Setting
     model,
     codex: patch.codex ? { ...base.codex, ...patch.codex } : base.codex,
     remote: patch.remote ? { ...base.remote, ...patch.remote } : base.remote,
-    harness: patch.harness ? { ...base.harness, ...patch.harness } : base.harness
+    harness: patch.harness ? { ...base.harness, ...patch.harness } : base.harness,
+    qq: patch.qq ? mergeQq(base.qq, patch.qq) : base.qq
   })
 }
 
@@ -255,6 +264,7 @@ export class LotStore {
       devices: [],
       residents: [],
       settings: this.migrateLegacySettings(),
+      qqReturns: [],
       lots: [this.firstLot(now, emptyMemory(), { summary: null, watermark: null, last_run_at: null })],
       compaction: { summary: null, watermark: null, last_run_at: null },
       memory: emptyMemory(),
@@ -299,6 +309,18 @@ export class LotStore {
       compaction: legacyCompaction,
       memory: legacyMemory,
       settings: normalizeSettings(record.settings ?? fresh.settings),
+      qqReturns: record.qqReturns === undefined ? [] : objectRecords<QqReturn>(record.qqReturns).flatMap((item) => {
+        const session = item.session
+        if (!session || (session.adapter !== 'official' && session.adapter !== 'napcat')) return []
+        if (session.kind !== 'user' && session.kind !== 'group') return []
+        if (typeof session.id !== 'string' || !session.id) return []
+        return [{
+          clientKey: typeof item.clientKey === 'string' ? item.clientKey : undefined,
+          taskId: typeof item.taskId === 'string' ? item.taskId : undefined,
+          adapter: session.adapter,
+          session: { adapter: session.adapter, kind: session.kind, id: session.id }
+        }]
+      }),
       seq: {
         message: nonNegativeInt(record.seq?.message, fresh.seq.message),
         event: nonNegativeInt(record.seq?.event, fresh.seq.event)
@@ -410,20 +432,58 @@ export class LotStore {
     this.db.residents = []
   }
 
-  getSettings(): Settings {
+  getSettings(): Settings & { qq: QqSettings } {
     return normalizeSettings(this.db.settings)
   }
 
   saveSettings(s: Settings): void {
     const next = normalizeSettings(s)
+    const prev = normalizeSettings(this.db.settings)
+    const qq = normalizeQq(next.qq)
+    qq.bindings = sanitizeBindings(qq.bindings, prev.qq.bindings, (lotId) => this.getLot(lotId) !== null)
     this.commit(() => {
       this.db.settings = {
         model: next.model ? { ...next.model } : null,
         codex: next.codex ? { ...next.codex } : undefined,
         remote: { ...next.remote! },
-        harness: next.harness ? { ...next.harness } : undefined
+        harness: next.harness ? { ...next.harness } : undefined,
+        qq
       }
     })
+  }
+
+  rememberQqReturn(input: { clientKey?: string; taskId?: string; adapter: QqSession['adapter']; session: QqSession }): QqReturn {
+    return this.commit(() => {
+      const found = this.db.qqReturns.find((item) =>
+        (input.clientKey !== undefined && item.clientKey === input.clientKey) ||
+        (input.taskId !== undefined && item.taskId === input.taskId)
+      )
+      if (found) {
+        if (input.clientKey) found.clientKey = input.clientKey
+        if (input.taskId) found.taskId = input.taskId
+        found.adapter = input.adapter
+        found.session = { ...input.session }
+        return { ...found, session: { ...found.session } }
+      }
+      const created: QqReturn = {
+        clientKey: input.clientKey,
+        taskId: input.taskId,
+        adapter: input.adapter,
+        session: { ...input.session }
+      }
+      this.db.qqReturns.push(created)
+      return { ...created, session: { ...created.session } }
+    })
+  }
+
+  qqReturnByClientKey(clientKey: string): QqReturn | null {
+    const found = this.db.qqReturns.find((item) => item.clientKey === clientKey)
+    return found ? { ...found, session: { ...found.session } } : null
+  }
+
+  qqReturnByTask(taskId: string): QqReturn | null {
+    const found = this.db.qqReturns.find((item) => item.taskId === taskId)
+    return found ? { ...found, session: { ...found.session } } : null
   }
 
   addMessage(conversationId: string, role: Message['role'], content: string, opts: Partial<Message> = {}): Message {
