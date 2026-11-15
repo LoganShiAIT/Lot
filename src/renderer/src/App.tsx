@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import Shell from './Shell'
 import { type Surface, type TaskView } from './shellState'
 import { SubmitDraft } from '../../shared/submit-draft'
-import { PhonePanel } from './PhonePanel'
 import type { LotView, Memo, Msg, QqFormState } from './types'
 
 function visibleHistory(list: Msg[]): Msg[] {
@@ -113,12 +112,7 @@ export default function App() {
       setMessages((prev) => [...prev, { conversation_id: lotId, role: 'assistant', content: `[错误] ${msg}`, kind: 'text', done: true }])
     })
     const offUi = window.lot.onUiOpen((target) => {
-      if (target === 'settings' || target === 'phone') {
-        setSurface({ kind: 'settings' })
-        if (target === 'phone') {
-          requestAnimationFrame(() => document.getElementById('phone-settings')?.scrollIntoView({ block: 'start' }))
-        }
-      }
+      if (target === 'settings') setSurface({ kind: 'settings' })
       if (target.startsWith('lot:')) openLot(target.slice('lot:'.length))
     })
     return () => {
@@ -282,7 +276,6 @@ function SettingsPanel({ lots, onClose, onSaved }: { lots: LotView[]; onClose: (
         </button>
         <button type="button" className="ghost" onClick={onClose}>取消</button>
       </div>
-      <PhonePanel />
     </div>
   )
 }

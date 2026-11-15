@@ -50,7 +50,6 @@ function installMacMenu(): void {
         { role: 'about' },
         { type: 'separator' },
         { label: '设置', accelerator: 'Command+,', click: () => openUi('settings') },
-        { label: '手机控制', accelerator: 'Command+Shift+P', click: () => openUi('phone') },
         { label: '写备忘', accelerator: 'Command+Shift+M', click: () => openUi('memo') },
         { type: 'separator' },
         { role: 'quit' }
