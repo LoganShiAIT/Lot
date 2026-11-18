@@ -280,6 +280,18 @@ function SettingsPanel({ lots, onClose, onSaved }: { lots: LotView[]; onClose: (
   )
 }
 
+export function isLoopbackAgentqBaseUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return true
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.toLowerCase()
+    return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1'
+  } catch {
+    return false
+  }
+}
+
 export function emptyQqForm(): QqFormState {
   return {
     enabled: false,
@@ -289,7 +301,13 @@ export function emptyQqForm(): QqFormState {
     napcatUrl: '',
     napcatToken: '',
     allow: [],
-    bindings: []
+    bindings: [],
+    agentqEnabled: false,
+    agentqBaseUrl: 'http://127.0.0.1:18081',
+    agentqApiToken: '',
+    agentqWebhookSecret: '',
+    agentqCallbackPort: 19090,
+    agentqAckOnEnqueue: false
   }
 }
 
@@ -302,7 +320,13 @@ export function qqFormFromSettings(qq: NonNullable<QqFormState['stored']>): QqFo
     napcatUrl: qq.napcat.url,
     napcatToken: qq.napcat.accessToken ? '********' : '',
     allow: qq.allow,
-    bindings: qq.bindings
+    bindings: qq.bindings,
+    agentqEnabled: qq.agentq?.enabled ?? false,
+    agentqBaseUrl: qq.agentq?.baseUrl || 'http://127.0.0.1:18081',
+    agentqApiToken: qq.agentq?.apiToken ? '********' : '',
+    agentqWebhookSecret: qq.agentq?.webhookSecret ? '********' : '',
+    agentqCallbackPort: qq.agentq?.callbackPort ?? 19090,
+    agentqAckOnEnqueue: qq.agentq?.ackOnEnqueue ?? false
   }
 }
 
@@ -312,7 +336,15 @@ export function qqFormToSettings(form: QqFormState): NonNullable<QqFormState['st
     official: { appId: form.appId, appSecret: form.appSecret },
     napcat: { enabled: form.napcatEnabled, url: form.napcatUrl, accessToken: form.napcatToken },
     allow: form.allow,
-    bindings: form.bindings
+    bindings: form.bindings,
+    agentq: {
+      enabled: form.agentqEnabled,
+      baseUrl: form.agentqBaseUrl.trim() || 'http://127.0.0.1:18081',
+      apiToken: form.agentqApiToken,
+      webhookSecret: form.agentqWebhookSecret,
+      callbackPort: form.agentqCallbackPort,
+      ackOnEnqueue: form.agentqAckOnEnqueue
+    }
   }
 }
 
@@ -355,6 +387,59 @@ export function QqSettingsFields({
       <input value={value.napcatUrl} onChange={(event) => onChange({ ...value, napcatUrl: event.target.value })} placeholder="ws://127.0.0.1:3001" autoComplete="off" />
       <label>NapCat 访问令牌</label>
       <input type="password" value={value.napcatToken} onChange={(event) => onChange({ ...value, napcatToken: event.target.value })} placeholder="********" autoComplete="off" />
+      <label>
+        <input type="checkbox" checked={value.agentqEnabled} onChange={(event) => onChange({ ...value, agentqEnabled: event.target.checked })} />
+        AgentQ 异步队列
+      </label>
+      <label>AgentQ 服务地址</label>
+      <input
+        value={value.agentqBaseUrl}
+        onChange={(event) => onChange({ ...value, agentqBaseUrl: event.target.value })}
+        placeholder="http://127.0.0.1:18081"
+        autoComplete="off"
+      />
+      {!isLoopbackAgentqBaseUrl(value.agentqBaseUrl) && (
+        <p className="task-feedback">
+          桌面端本地 Webhook 仅监听 127.0.0.1 回环地址，位于私有网络时无法被远程 AgentQ 直接回调，需配置受控内网穿透隧道。
+        </p>
+      )}
+      <label>AgentQ API Token</label>
+      <input
+        type="password"
+        value={value.agentqApiToken}
+        onChange={(event) => onChange({ ...value, agentqApiToken: event.target.value })}
+        placeholder="********"
+        autoComplete="off"
+      />
+      <label>AgentQ Webhook 签名密钥</label>
+      <input
+        type="password"
+        value={value.agentqWebhookSecret}
+        onChange={(event) => onChange({ ...value, agentqWebhookSecret: event.target.value })}
+        placeholder="********"
+        autoComplete="off"
+      />
+      <label>AgentQ 本地回调端口</label>
+      <input
+        type="number"
+        value={value.agentqCallbackPort}
+        onChange={(event) => {
+          const parsed = Number.parseInt(event.target.value, 10)
+          onChange({
+            ...value,
+            agentqCallbackPort: Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 19090
+          })
+        }}
+        placeholder="19090"
+      />
+      <label>
+        <input
+          type="checkbox"
+          checked={value.agentqAckOnEnqueue}
+          onChange={(event) => onChange({ ...value, agentqAckOnEnqueue: event.target.checked })}
+        />
+        AgentQ 入队即时回执
+      </label>
       <label>白名单</label>
       <div className="settings-actions">
         <select value={draftAdapter} onChange={(event) => setDraftAdapter(event.target.value as QqFormState['allow'][number]['adapter'])}>

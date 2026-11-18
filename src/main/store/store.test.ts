@@ -414,9 +414,12 @@ test('追加正文共用三行说明：写了别的绝对路径也不换项目�
   assert.equal(store.getTask(task.id)?.cwd, project)
 })
 
-test('缺省 QQ 通道关闭，保存后密钥落在 settings，占位符不覆盖，手机配对不变', () => {
+test('缺省 QQ 与 AgentQ 通道关闭，保存后密钥落在 settings，占位符不覆盖，手机配对与模型设置不变', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lot-qq-settings-'))
-  writeFileSync(join(dir, 'lot-data.json'), JSON.stringify({ messages: [], settings: { model: null } }))
+  writeFileSync(
+    join(dir, 'lot-data.json'),
+    JSON.stringify({ messages: [], settings: { model: { baseUrl: 'https://example.test/v1', model: 'm-keep', apiKey: 'fake-model-key-test' } } })
+  )
   const store = new LotStore(dir)
   const fresh = store.getSettings().qq
   assert.equal(fresh.enabled, false)
@@ -424,34 +427,65 @@ test('缺省 QQ 通道关闭，保存后密钥落在 settings，占位符不覆�
   assert.deepEqual(fresh.allow, [])
   assert.deepEqual(fresh.bindings, [])
   assert.equal(fresh.official.appSecret, '')
+  assert.deepEqual(fresh.agentq, {
+    enabled: false,
+    baseUrl: 'http://127.0.0.1:18081',
+    apiToken: '',
+    webhookSecret: '',
+    callbackPort: 19090,
+    ackOnEnqueue: false
+  })
   const phone = store.getSettings().remote
+  const modelBefore = store.getSettings().model
   store.saveSettings({
     ...store.getSettings(),
     qq: {
       ...fresh,
       enabled: true,
       official: { appId: 'app-1', appSecret: 'official-secret' },
-      napcat: { enabled: false, url: 'ws://127.0.0.1:3001', accessToken: 'napcat-token' }
+      napcat: { enabled: false, url: 'ws://127.0.0.1:3001', accessToken: 'napcat-token' },
+      agentq: {
+        enabled: true,
+        baseUrl: 'http://127.0.0.1:18081',
+        apiToken: 'fake-agentq-token-test',
+        webhookSecret: 'fake-webhook-secret-test',
+        callbackPort: 19090,
+        ackOnEnqueue: false
+      }
     }
   })
   assert.equal(store.getSettings().qq.official.appSecret, 'official-secret')
   assert.equal(store.getSettings().qq.napcat.accessToken, 'napcat-token')
+  assert.equal(store.getSettings().qq.agentq.apiToken, 'fake-agentq-token-test')
+  assert.equal(store.getSettings().qq.agentq.webhookSecret, 'fake-webhook-secret-test')
   assert.deepEqual(store.getSettings().remote, phone)
+  assert.deepEqual(store.getSettings().model, modelBefore)
   const masked = mergeSettings(store.getSettings(), {
+    model: { baseUrl: 'https://example.test/v1', model: 'm-keep', apiKey: '********' },
     qq: {
       ...store.getSettings().qq,
       official: { appId: 'app-1', appSecret: '********' },
-      napcat: { enabled: false, url: 'ws://127.0.0.1:3001', accessToken: '********' }
+      napcat: { enabled: false, url: 'ws://127.0.0.1:3001', accessToken: '********' },
+      agentq: {
+        ...store.getSettings().qq.agentq,
+        apiToken: '********',
+        webhookSecret: '********'
+      }
     }
   })
   assert.equal(masked.qq?.official.appSecret, 'official-secret')
   assert.equal(masked.qq?.napcat.accessToken, 'napcat-token')
+  assert.equal(masked.qq?.agentq.apiToken, 'fake-agentq-token-test')
+  assert.equal(masked.qq?.agentq.webhookSecret, 'fake-webhook-secret-test')
+  assert.deepEqual(masked.model, modelBefore)
   assert.equal(masked.remote?.enabled, phone?.enabled)
   assert.equal(masked.remote?.allowPhoneChat, phone?.allowPhoneChat)
   store.saveSettings(masked)
   const raw = readFileSync(join(dir, 'lot-data.json'), 'utf8')
   assert.equal(raw.includes('official-secret'), true)
   assert.equal(raw.includes('napcat-token'), true)
+  assert.equal(raw.includes('fake-agentq-token-test'), true)
+  assert.equal(raw.includes('fake-webhook-secret-test'), true)
   assert.equal(raw.includes('********'), false)
 })
 

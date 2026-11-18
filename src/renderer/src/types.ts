@@ -84,12 +84,26 @@ export interface QqFormState {
   napcatToken: string
   allow: { adapter: 'official' | 'napcat'; kind: 'user' | 'group'; id: string }[]
   bindings: { adapter: 'official' | 'napcat'; kind: 'user' | 'group'; id: string; lotId: string }[]
+  agentqEnabled: boolean
+  agentqBaseUrl: string
+  agentqApiToken: string
+  agentqWebhookSecret: string
+  agentqCallbackPort: number
+  agentqAckOnEnqueue: boolean
   stored?: {
     enabled: boolean
     official: { appId: string; appSecret: string }
     napcat: { enabled: boolean; url: string; accessToken: string }
     allow: { adapter: 'official' | 'napcat'; kind: 'user' | 'group'; id: string }[]
     bindings: { adapter: 'official' | 'napcat'; kind: 'user' | 'group'; id: string; lotId: string }[]
+    agentq?: {
+      enabled: boolean
+      baseUrl: string
+      apiToken: string
+      webhookSecret: string
+      callbackPort: number
+      ackOnEnqueue: boolean
+    }
   }
 }
 
