@@ -13,8 +13,9 @@ import { OfficialGateway } from './official'
 import { parseOfficial, parseOneBot } from './parse'
 import { applyBinding, gateInbound, qqClientKey, resolveLotId } from './rules'
 import type { QqSocket } from './socket'
+import { defaultQq, mergeQq, normalizeQq } from './settings'
 import type { InboundEvent, QqSession } from './types'
-import { QQ_FAILURE_TEXT } from './types'
+import { QQ_FAILURE_TEXT, SECRET_MASK } from './types'
 
 function tempStore(): LotStore {
   return new LotStore(mkdtempSync(join(tmpdir(), 'lot-qq-')))
@@ -415,4 +416,44 @@ test('QQ 开出的助手正文和执行结果送回原会话，桌面执行结�
   const desktop = store.createTask({ conversation_id: 'default', kind: 'harness', title: '桌面', instruction: '桌面来的', cwd: '/tmp' })
   publishExecutionResult(store, desktop.id, '桌面结果', senders)
   assert.deepEqual(sent, ['开始了', '做完了'])
+})
+
+test('AgentQ 设置缺省关闭，normalizeQq 补齐默认值，mergeQq 对 SECRET_MASK 保留原 apiToken 与 webhookSecret', () => {
+  const normalized = normalizeQq({ enabled: true })
+  assert.deepEqual(normalized.agentq, {
+    enabled: false,
+    baseUrl: 'http://127.0.0.1:18081',
+    apiToken: '',
+    webhookSecret: '',
+    callbackPort: 19090,
+    ackOnEnqueue: false
+  })
+  const saved = mergeQq(defaultQq(), {
+    enabled: true,
+    official: { appId: 'app-1', appSecret: 'fake-official-secret' },
+    agentq: {
+      enabled: true,
+      baseUrl: 'http://127.0.0.1:18081',
+      apiToken: 'fake-agentq-token',
+      webhookSecret: 'fake-webhook-secret',
+      callbackPort: 19091,
+      ackOnEnqueue: true
+    }
+  })
+  const masked = mergeQq(saved, {
+    official: { appId: 'app-1', appSecret: SECRET_MASK },
+    agentq: {
+      enabled: true,
+      baseUrl: 'http://127.0.0.1:18081',
+      apiToken: SECRET_MASK,
+      webhookSecret: SECRET_MASK,
+      callbackPort: 19091,
+      ackOnEnqueue: false
+    }
+  })
+  assert.equal(masked.official.appSecret, 'fake-official-secret')
+  assert.equal(masked.agentq.apiToken, 'fake-agentq-token')
+  assert.equal(masked.agentq.webhookSecret, 'fake-webhook-secret')
+  assert.equal(masked.agentq.callbackPort, 19091)
+  assert.equal(masked.agentq.ackOnEnqueue, false)
 })

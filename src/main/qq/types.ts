@@ -11,12 +11,22 @@ export interface QqBinding extends QqSession {
   lotId: string
 }
 
+export interface AgentqSettings {
+  enabled: boolean
+  baseUrl: string
+  apiToken: string
+  webhookSecret: string
+  callbackPort: number
+  ackOnEnqueue: boolean
+}
+
 export interface QqSettings {
   enabled: boolean
   official: { appId: string; appSecret: string }
   napcat: { enabled: boolean; url: string; accessToken: string }
   allow: QqSession[]
   bindings: QqBinding[]
+  agentq: AgentqSettings
 }
 
 /** 出线地址。不进消息正文，也不进 Task。 */

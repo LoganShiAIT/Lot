@@ -11,7 +11,7 @@ import {
   type BotMemory
 } from '../agent/memory'
 import { workspaceDir } from '../harness/paths'
-import { mergeQq, normalizeQq } from '../qq/settings'
+import { mergeQq, normalizeQq, type QqSettingsPatch } from '../qq/settings'
 import { sanitizeBindings } from '../qq/rules'
 import type { QqReturn, QqSession, QqSettings } from '../qq/types'
 
@@ -178,8 +178,10 @@ export function clampPort(port: number | undefined): number {
   return port
 }
 
+export type SettingsPatch = Omit<Partial<Settings>, 'qq'> & { qq?: QqSettingsPatch }
+
 /** 补齐远程开关。手机发起执行必须同时允许手机发消息。 */
-export function normalizeSettings(input?: Partial<Settings> | null): Settings & { qq: QqSettings } {
+export function normalizeSettings(input?: SettingsPatch | null): Settings & { qq: QqSettings } {
   const remote: RemoteSettings = { ...defaultRemote(), ...input?.remote }
   remote.port = clampPort(remote.port)
   if (!remote.allowPhoneChat) remote.allowPhoneDelegate = false
@@ -194,7 +196,7 @@ export function normalizeSettings(input?: Partial<Settings> | null): Settings & 
   }
 }
 
-export function mergeSettings(prev: Settings, patch: Partial<Settings>): Settings {
+export function mergeSettings(prev: Settings, patch: SettingsPatch): Settings {
   const base = normalizeSettings(prev)
   const model = patch.model
     ? {

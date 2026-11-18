@@ -16,8 +16,10 @@ import { acceptInbound, publishExecutionResult, type QqRunChat } from './qq/ingr
 import { NapCatClient } from './qq/napcat'
 import { OfficialGateway, exchangeOfficialToken, postOfficialMessage } from './qq/official'
 import { parseOfficial } from './qq/parse'
+import { DEFAULT_AGENTQ_CALLBACK_PORT } from './qq/settings'
 import { nodeSocket } from './qq/socket'
 import type { QqSenders } from './qq/egress'
+import { AgentqWebhookServer } from './qq/webhook'
 import { formatFingerprint } from './remote/tlsMaterial'
 
 if (process.env.LOT_USER_DATA) {
@@ -335,6 +337,8 @@ function compactTick(): void {
 
 let officialQq: OfficialGateway | null = null
 let napcatQq: NapCatClient | null = null
+let agentqWebhook: AgentqWebhookServer | null = null
+let agentqWebhookStopping: Promise<void> | null = null
 
 function qqSenders(): QqSenders {
   return {
@@ -348,11 +352,16 @@ const qqChat: QqRunChat = (text, opts) => runChat(text, opts)
 function stopQq(): void {
   officialQq?.stop()
   napcatQq?.stop()
+  if (agentqWebhook) {
+    const prev = agentqWebhook
+    agentqWebhook = null
+    agentqWebhookStopping = prev.stop().catch(() => undefined)
+  }
   officialQq = null
   napcatQq = null
 }
 
-/** 官方默认连出网关；NapCat 仅在打开且地址为回环时作为客户端连接。不监听新端口。 */
+/** 官方默认连出网关；NapCat 仅在打开且地址为回环时作为客户端连接（NapCat 不监听新端口）；AgentQ 已启用时在本地回环 127.0.0.1 监听 Webhook 回调端口。 */
 function startQq(): void {
   stopQq()
   officialQq = new OfficialGateway({
@@ -384,6 +393,26 @@ function startQq(): void {
   if (!qq.enabled) return
   void officialQq.start()
   if (qq.napcat.enabled) napcatQq.start()
+  if (qq.agentq?.enabled) {
+    const webhook = new AgentqWebhookServer({
+      store,
+      senders: qqSenders,
+      runChat: qqChat,
+      secret: () => store.getSettings().qq.agentq.webhookSecret,
+      port: qq.agentq.callbackPort || DEFAULT_AGENTQ_CALLBACK_PORT,
+      log: (line) => console.info(line)
+    })
+    agentqWebhook = webhook
+    const prevStop = agentqWebhookStopping ?? Promise.resolve()
+    void prevStop
+      .then(() => {
+        if (agentqWebhook !== webhook) return
+        return webhook.start()
+      })
+      .catch((err: Error) => {
+        console.warn(`[qq-agentq] Webhook 本地回环监听启动失败: ${err.message}`)
+      })
+  }
 }
 
 function registerIpc(): void {
